@@ -1,6 +1,6 @@
 {
   "name": "scientific-agent-lab",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "description": "Local-first multi-agent scientific discussion lab",
   "main": "server.js",
   "scripts": {
