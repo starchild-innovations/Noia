@@ -20,7 +20,7 @@
     "openai",
     "express"
   ],
-  "author": "",
+  "author": "Starchild Innovations LLC",
   "license": "AGPL-3.0-or-later",
   "dependencies": {
     "@anthropic-ai/sdk": "^0.80.0",
