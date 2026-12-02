@@ -76,7 +76,7 @@ src/
   utils/
     logger.js                      Structured JSON logging with rotation
     errors.js                      AppError class
-client/                            Svelte 5 frontend (19 components)
+client/                            Svelte 5 frontend (20 components)
 ```
 
 ## Features
@@ -173,7 +173,8 @@ All configuration is via environment variables. See [.env.example](.env.example)
 | `LLM_PROVIDER` | `openai` | `openai` or `anthropic` |
 | `STORAGE_BACKEND` | `file` | `file` or `sqlite` |
 | `REQUIRE_AUTH` | `false` | Enable API key authentication |
-| `CORS_ORIGIN` | `*` | Comma-separated allowed origins |
+| `HOST` | `127.0.0.1` | Address to listen on. Only this computer can connect by default; `0.0.0.0` allows other machines (the Docker image sets this). |
+| `CORS_ORIGIN` | none | Comma-separated sites allowed to call the API from a browser. Noia's own page does not need this. |
 | `LOG_DIR` | *(empty)* | Directory for log files (JSON lines, 10MB rotation) |
 | `NODE_ENV` | `development` | `production` enables strict security headers |
 
@@ -187,7 +188,7 @@ docker compose up -d
 
 # Or build manually
 docker build -t noia .
-docker run -p 3000:3000 --env-file .env noia
+docker run -p 127.0.0.1:3000:3000 --env-file .env noia
 ```
 
 The Docker image uses multi-stage builds, runs as non-root, and includes a health check.

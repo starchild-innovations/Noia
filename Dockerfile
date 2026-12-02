@@ -29,6 +29,8 @@ RUN mkdir -p data/runs data/exports data/topics data/templates data/users data/d
 
 ENV NODE_ENV=production
 ENV PORT=3000
+# Inside the container, listen on all interfaces; publish the port on 127.0.0.1 to keep it private.
+ENV HOST=0.0.0.0
 ENV LOG_DIR=/app/logs
 
 EXPOSE 3000

@@ -42,11 +42,12 @@ async function start() {
   }));
 
   // ── CORS ──
-  const corsOptions = {};
-  if (config.corsOrigin) {
-    corsOptions.origin = config.corsOrigin.split(",").map((s) => s.trim());
-  }
-  corsOptions.credentials = true;
+  // No cross-origin access unless CORS_ORIGIN lists sites. Noia's own page and
+  // the Vite dev proxy are same-origin and need none.
+  const corsOptions = {
+    origin: config.corsOrigin ? config.corsOrigin.split(",").map((s) => s.trim()) : false,
+    credentials: true
+  };
   app.use(cors(corsOptions));
 
   // ── Rate limiting ──
@@ -107,8 +108,8 @@ async function start() {
     res.status(appError.statusCode || 500).json(body);
   });
 
-  const server = app.listen(config.port, () => {
-    logger.info(`NOIA - Scientific Agent Lab running on http://localhost:${config.port} [${config.nodeEnv}]`);
+  const server = app.listen(config.port, config.host, () => {
+    logger.info(`NOIA - Scientific Agent Lab running on http://${config.host === "0.0.0.0" ? "localhost" : config.host}:${config.port} [${config.nodeEnv}]`);
   });
 
   function gracefulShutdown(signal) {
