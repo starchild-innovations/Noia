@@ -7,6 +7,7 @@ const { validateDiscussionRequest } = require("../services/outputValidator");
 const { AppError } = require("../utils/errors");
 const { DiscussionOrchestrator } = require("../orchestrator/discussionOrchestrator");
 const { AGENTS, getAgent, addAgent, removeAgent, DEFAULT_AGENTS } = require("../agents/registry");
+const { asyncRoute } = require("../middleware/asyncRoute");
 const { startRun, cancelRun, resumeRun, getPausedState, getRunEmitter, getRunFinal, getActiveRunIds, getActiveRunUserId } = require("../orchestrator/runManager");
 const { buildMarkdownExport, buildHtmlExport } = require("../services/exportBuilder");
 const { ResearchService } = require("../services/researchService");
@@ -320,7 +321,7 @@ router.delete("/discussions/:runId", (req, res) => {
   res.json({ ok: true, runId });
 });
 
-router.get("/discussions/:runId/stream", async (req, res, next) => {
+router.get("/discussions/:runId/stream", asyncRoute(async (req, res, next) => {
   const { runId } = req.params;
   assertActiveRunOwner(runId, req);
   const emitter = getRunEmitter(runId);
@@ -441,7 +442,7 @@ router.get("/discussions/:runId/stream", async (req, res, next) => {
   }
 
   req.on("close", cleanup);
-});
+}));
 
 router.post("/discussions/:runId/input", (req, res) => {
   assertActiveRunOwner(req.params.runId, req);

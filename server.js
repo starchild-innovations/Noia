@@ -14,6 +14,11 @@ const { toAppError } = require("./src/utils/errors");
 const { shutdownAll } = require("./src/orchestrator/runManager");
 const { requestIdMiddleware } = require("./src/middleware/requestId");
 
+// Backstop: log a stray rejected promise instead of letting Node end the process.
+process.on("unhandledRejection", (reason) => {
+  logger.error("Unhandled promise rejection", { message: reason && reason.message ? reason.message : String(reason) });
+});
+
 async function start() {
   const provider = (config.llmProvider || "openai").toLowerCase();
   if (provider === "anthropic" && !config.anthropic.apiKey) {
