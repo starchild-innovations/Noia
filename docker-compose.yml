@@ -2,10 +2,14 @@ services:
   noia:
     build: .
     ports:
-      - "${PORT:-3000}:3000"
+      # Published on this computer only. Change the left-hand port to move it.
+      - "127.0.0.1:${PORT:-3000}:3000"
     env_file:
       - .env
     environment:
+      # These override .env, so the server listens where the port mapping expects.
+      - HOST=0.0.0.0
+      - PORT=3000
       - NODE_ENV=production
       - LOG_DIR=/app/logs
     volumes:
