@@ -440,6 +440,12 @@ hr {
   max-height: 90vh;
 }
 
+/* Keep each item at its natural size and scroll the panel, so the Agent
+   Memory box is not squeezed to one line. */
+.side-panel > * {
+  flex-shrink: 0;
+}
+
 .form-actions {
   display: flex;
   gap: 8px;
