@@ -383,7 +383,7 @@ router.get("/discussions/:runId/stream", (req, res) => {
   emitter.on("evaluation-complete", onEvaluationComplete);
   emitter.on("run-complete", onRunComplete);
   emitter.on("run-cancelled", onRunCancelled);
-  emitter.on("error", onError);
+  emitter.on("run-error", onError);
 
   // Reconnect support: if run is paused, immediately notify client
   const pausedState = getPausedState(runId);
@@ -416,7 +416,7 @@ router.get("/discussions/:runId/stream", (req, res) => {
     emitter.off("evaluation-complete", onEvaluationComplete);
     emitter.off("run-complete", onRunComplete);
     emitter.off("run-cancelled", onRunCancelled);
-    emitter.off("error", onError);
+    emitter.off("run-error", onError);
     res.end();
   }
 

@@ -350,6 +350,9 @@ class DiscussionOrchestrator {
 
               return message;
             } catch (agentError) {
+              // A declined request (refusal) ends the run with its plain message;
+              // a placeholder answer would only carry on to more paid calls.
+              if (agentError && agentError.noRetry) throw agentError;
               const isLast = attempt >= maxRetries;
               const transient = isTransientError(agentError);
 
@@ -495,7 +498,9 @@ class DiscussionOrchestrator {
       run.metadata.error = error.message;
       run.metadata.failedAt = new Date().toISOString();
       await this.store.saveRun(run);
-      if (emitter) emitter.emit("error", { message: error.message });
+      // "run-error", not "error": an "error" event with no listener crashes Node.
+      if (emitter) emitter.emit("run-error", { message: error.message });
+      error.reportedToEmitter = true;
       throw error;
     }
   }

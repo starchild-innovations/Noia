@@ -6,6 +6,8 @@ const activeRuns = new Map();
 function startRun(runId, orchestrator, params) {
   const emitter = new EventEmitter();
   emitter.setMaxListeners(30);
+  // A stray "error" event with no listener would crash the whole server.
+  emitter.on("error", (err) => logger.warn("Run emitter error", { runId, message: err && err.message }));
   let cancelled = false;
   const checkCancelled = () => cancelled;
 
@@ -23,7 +25,8 @@ function startRun(runId, orchestrator, params) {
     .runDiscussion({ ...params, emitter, checkCancelled, waitForInput })
     .catch((error) => {
       logger.error("Run failed", { runId, message: error.message });
-      emitter.emit("error", { message: error.message });
+      // Report once: the orchestrator has usually reported it already.
+      if (!error.reportedToEmitter) emitter.emit("run-error", { message: error.message });
     })
     .finally(() => {
       setTimeout(() => activeRuns.delete(runId), 30000);
