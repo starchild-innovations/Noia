@@ -17,6 +17,17 @@ const PRICING = {
   // Haiku 5.5: prompts up to 100K tokens; above that $0.50 / $2.50.
   "claude-haiku-5-5": { input: 0.10, output: 0.50 },
   "claude-sonnet-5": { input: 2.00, output: 10.00 },
+  "claude-fable-5-2": { input: 8.00, output: 40.00 },
+  "claude-fable-5-1": { input: 10.00, output: 50.00 },
+  "claude-fable-5": { input: 10.00, output: 50.00 },
+  "claude-opus-5": { input: 5.00, output: 25.00 },
+  "claude-opus-4-8": { input: 5.00, output: 25.00 },
+  "claude-opus-4-7": { input: 5.00, output: 25.00 },
+  "claude-opus-4-6": { input: 5.00, output: 25.00 },
+  "claude-opus-4-5": { input: 5.00, output: 25.00 },
+  "claude-sonnet-4-6": { input: 3.00, output: 15.00 },
+  "claude-sonnet-4-5": { input: 3.00, output: 15.00 },
+  "claude-haiku-4-5": { input: 1.00, output: 5.00 },
   // Older and retired models, kept so costs of past runs still show.
   "claude-sonnet-4-20250514": { input: 3.00, output: 15.00 },
   "claude-3-5-sonnet-20241022": { input: 3.00, output: 15.00 },
