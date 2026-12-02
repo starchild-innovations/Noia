@@ -170,8 +170,10 @@ All configuration is via environment variables. See [.env.example](.env.example)
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `OPENAI_API_KEY` | *(required)* | OpenAI API key |
 | `LLM_PROVIDER` | `openai` | `openai` or `anthropic` |
+| `OPENAI_API_KEY` | *(required unless `LLM_PROVIDER=anthropic`)* | OpenAI API key. Also used for memory-recall embeddings; without it, recall is off. |
+| `ANTHROPIC_API_KEY` | *(required if `LLM_PROVIDER=anthropic`)* | Anthropic API key |
+| `ANTHROPIC_MODEL` | `claude-sonnet-4-20250514` | Anthropic model for the debate |
 | `STORAGE_BACKEND` | `file` | `file` or `sqlite` |
 | `REQUIRE_AUTH` | `false` | Enable API key authentication |
 | `HOST` | `127.0.0.1` | Address to listen on. Only this computer can connect by default; to use Noia from other machines, set this computer's network address here, or `0.0.0.0` plus that address or name in `ALLOWED_HOSTS` (the Docker image sets `0.0.0.0`). Noia has no login unless `REQUIRE_AUTH=true`. |
