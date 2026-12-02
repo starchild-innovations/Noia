@@ -56,11 +56,15 @@ function validatePathParam(value) {
   }
 }
 
+// One message for every missing or not-yours run, so replies do not reveal
+// which run IDs exist.
+const RUN_NOT_FOUND = "Run not found.";
+
 function assertRunOwner(run, req) {
   if (!config.requireAuth || !req.user) return;
   if (req.user.isAdmin) return;
   if (run.userId && run.userId !== req.user.id) {
-    throw new AppError("Not found.", 404);
+    throw new AppError(RUN_NOT_FOUND, 404);
   }
 }
 
@@ -69,7 +73,7 @@ function assertActiveRunOwner(runId, req) {
   if (req.user.isAdmin) return;
   const ownerId = getActiveRunUserId(runId);
   if (ownerId && ownerId !== req.user.id) {
-    throw new AppError("Not found.", 404);
+    throw new AppError(RUN_NOT_FOUND, 404);
   }
 }
 
@@ -316,7 +320,7 @@ router.delete("/discussions/:runId", (req, res) => {
   assertActiveRunOwner(runId, req);
   const cancelled = cancelRun(runId);
   if (!cancelled) {
-    return res.status(404).json({ error: "Run not found or already completed." });
+    return res.status(404).json({ error: RUN_NOT_FOUND });
   }
   res.json({ ok: true, runId });
 });
@@ -341,7 +345,7 @@ router.get("/discussions/:runId/stream", asyncRoute(async (req, res, next) => {
     try { run = await store.loadRun(runId); } catch { /* unknown run */ }
     const status = run && run.metadata && run.metadata.status;
     if (!run || !["completed", "failed", "cancelled"].includes(status)) {
-      return res.status(404).json({ error: "Run not found or already completed." });
+      return res.status(404).json({ error: RUN_NOT_FOUND });
     }
     try { assertRunOwner(run, req); } catch (error) { return next(error); }
     openStream();

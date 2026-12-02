@@ -143,7 +143,7 @@ class SqliteStore {
 
   async loadRun(runId) {
     const row = this.db.prepare("SELECT data FROM runs WHERE id = ?").get(runId);
-    if (!row) throw new AppError(`Run not found: ${runId}`, 404);
+    if (!row) throw new AppError("Run not found.", 404);
     return JSON.parse(row.data);
   }
 

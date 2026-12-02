@@ -123,7 +123,7 @@ class FileStore {
   async loadRun(runId) {
     const run = await this.readJson(this.runPath(runId), null);
     if (!run) {
-      throw new AppError(`Run not found: ${runId}`, 404);
+      throw new AppError("Run not found.", 404);
     }
     return run;
   }
