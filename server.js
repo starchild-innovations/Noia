@@ -38,7 +38,9 @@ async function start() {
 
   // ── Local guard: right host, no cross-site writes ──
   const splitList = (v) => (v ? v.split(",").map((s) => s.trim()).filter(Boolean) : []);
-  app.use(createLocalGuard({ allowedHosts: splitList(config.allowedHosts), allowedOrigins: splitList(config.corsOrigin) }));
+  // A specific HOST address is also a name Noia answers to; 0.0.0.0 is not.
+  const bindHost = ["0.0.0.0", "::"].includes(config.host) ? [] : [config.host];
+  app.use(createLocalGuard({ allowedHosts: [...bindHost, ...splitList(config.allowedHosts)], allowedOrigins: splitList(config.corsOrigin) }));
 
   // ── Security headers ──
   app.use(helmet({

@@ -174,7 +174,7 @@ All configuration is via environment variables. See [.env.example](.env.example)
 | `LLM_PROVIDER` | `openai` | `openai` or `anthropic` |
 | `STORAGE_BACKEND` | `file` | `file` or `sqlite` |
 | `REQUIRE_AUTH` | `false` | Enable API key authentication |
-| `HOST` | `127.0.0.1` | Address to listen on. Only this computer can connect by default; `0.0.0.0` allows other machines (the Docker image sets this), and Noia has no login unless `REQUIRE_AUTH=true`. |
+| `HOST` | `127.0.0.1` | Address to listen on. Only this computer can connect by default; To use Noia from other machines, set this computer's network address here, or `0.0.0.0` plus that address or name in `ALLOWED_HOSTS` (the Docker image sets `0.0.0.0`). Noia has no login unless `REQUIRE_AUTH=true`. |
 | `CORS_ORIGIN` | none | Comma-separated sites allowed to call the API from a browser. Noia's own page does not need this; set it only for a separate front-end. |
 | `ALLOWED_HOSTS` | none | Extra host names Noia answers to. By default it answers only `localhost`, `127.0.0.1` and `[::1]`, and refuses changes sent from other sites. |
 | `LOG_DIR` | *(empty)* | Directory for log files (JSON lines, 10MB rotation) |
