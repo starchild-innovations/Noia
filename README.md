@@ -85,14 +85,14 @@ client/                            Svelte 5 frontend (20 components)
 - **Multi-agent debate** - Parallel agent execution across structured rounds (initial positions, cross-critique, convergence)
 - **Streaming output** - Real-time SSE with 20 event types
 - **Dual LLM provider** - OpenAI + Anthropic with per-agent model overrides
-- **Web research** - Tavily search integration with source tracking
+- **Web research** - background research from Tavily (when `TAVILY_API_KEY` is set) and optional agent web search through your provider, with source tracking
 - **Document ingestion** - PDF and text file upload, arXiv paper import (through the API; there is no screen for it yet)
 - **Agent memory** - Persistent memory with vector-indexed recall, auto-pruning, and snapshots
 - **Interactive mode** - Pause between rounds for user guidance
 - **Run management** - Branch from any round, compare runs side-by-side
 - **Evaluation** - Claim extraction, argument graph visualization, consensus metrics
 - **Export** - Markdown and HTML report export
-- **Cost tracking** - Real-time token counting and cost estimation for the OpenAI and Anthropic models it supports
+- **Cost tracking** - Token counting and cost estimates for every model call in a run (debate, summaries, title, memory updates and evaluation), for the OpenAI and Anthropic models it supports. Provider web-search fees and occasional automatic memory pruning are not included.
 - **Usage dashboard** - Aggregated token/cost analytics by model, day, and run
 - **Medical safety** - Automatic keyword detection and disclaimer injection
 - **Templates** - Save, reuse, and share discussion configurations with other users
@@ -228,7 +228,8 @@ To report a security problem, follow the [security policy](https://github.com/st
 
 - Research questions, the agents' drafts and their memory are sent to your provider: OpenAI by default, or Anthropic with `LLM_PROVIDER=anthropic`.
 - With an OpenAI key, OpenAI also creates the embeddings for agent memory recall. Without one, that recall is off.
-- If you turn on web search, your search queries go to Tavily.
+- If `TAVILY_API_KEY` is set, each discussion topic is sent to Tavily for background research before the debate starts.
+- **Enable agent web search** lets the agents use your provider's own web search (OpenAI or Anthropic). Their search queries go to that provider, which bills each search separately; those search fees are not in Noia's cost figures.
 - Importing an arXiv paper downloads its PDF from arxiv.org.
 - Runs, reports and documents are stored on your own machine or server.
 

@@ -61,7 +61,7 @@ class DiscussionOrchestrator {
       // Auto-title: generate a short title if none provided
       if (!run.title || run.title === topic) {
         try {
-          const generatedTitle = await this.generateTitle(topic, effectiveSettings);
+          const generatedTitle = await this.generateTitle(topic, effectiveSettings, run.metadata.tokenUsage);
           if (generatedTitle) {
             run.title = generatedTitle;
             await this.store.saveRun(run);
@@ -477,8 +477,9 @@ class DiscussionOrchestrator {
         if (emitter) emitter.emit("evaluation-start", { runId: run.id });
         const { extractClaims } = require("../services/claimExtractor");
         const { buildArgumentGraph, computeMetrics } = require("../services/graphBuilder");
-        const claims = await extractClaims(run, this.openaiService, effectiveSettings);
-        const graph = await buildArgumentGraph(claims, this.openaiService, effectiveSettings);
+        const countUsage = (usage) => accumulateUsage(run.metadata.tokenUsage, usage);
+        const claims = await extractClaims(run, this.openaiService, effectiveSettings, countUsage);
+        const graph = await buildArgumentGraph(claims, this.openaiService, effectiveSettings, countUsage);
         const metrics = computeMetrics(graph, run);
         run.metadata.argumentGraph = graph;
         run.metadata.evaluationMetrics = metrics;
@@ -528,6 +529,7 @@ class DiscussionOrchestrator {
           userPrompt: `Agent: ${agentId}\nTopic: ${run.topic}\n\nAgent responses:\n${agentMessages.join("\n\n")}\n\nExisting memory:\n${existingMemory}`,
           override: { ...settings, maxOutputTokens: 150 }
         });
+        accumulateUsage(run.metadata.tokenUsage, result.usage);
 
         const newLines = (result.text || "").trim();
         if (newLines) {
@@ -562,12 +564,13 @@ class DiscussionOrchestrator {
     }
   }
 
-  async generateTitle(topic, settings) {
+  async generateTitle(topic, settings, usageTotals = null) {
     const result = await this.openaiService.generate({
       systemPrompt: "You generate short, descriptive titles for scientific discussions. Respond with ONLY the title, no quotes or extra text.",
       userPrompt: `Generate a concise 5-8 word title for a scientific discussion about:\n${topic}`,
       override: { ...settings, maxOutputTokens: 60 }
     });
+    if (usageTotals) accumulateUsage(usageTotals, result.usage);
     const title = (result.text || "").trim().replace(/^["']|["']$/g, "");
     return title || null;
   }

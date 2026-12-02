@@ -69,8 +69,15 @@ function estimateRunCost(model, topicLength, rounds, agentCount) {
   }
 
   // Final synthesis round
-  totalInput += baseTopicTokens + totalOutput + systemPromptTokens;
+  const debateOutput = totalOutput;
+  totalInput += baseTopicTokens + debateOutput + systemPromptTokens;
   totalOutput += 2000;
+
+  // After the debate: title, one memory update per agent, claim extraction
+  // per message, and the argument graph.
+  const messages = rounds * agentCount;
+  totalInput += 200 + agentCount * (rounds * outputPerAgent + 300) + messages * (outputPerAgent + 150) + 3000;
+  totalOutput += 60 + agentCount * 150 + messages * 300 + 800;
 
   const inputCost = (totalInput / 1_000_000) * pricing.input;
   const outputCost = (totalOutput / 1_000_000) * pricing.output;

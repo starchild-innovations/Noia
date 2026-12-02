@@ -1,7 +1,7 @@
 const { randomUUID } = require("crypto");
 const { logger } = require("../utils/logger");
 
-async function extractClaims(run, llmService, override = {}) {
+async function extractClaims(run, llmService, override = {}, onUsage = null) {
   const claims = [];
 
   for (const round of run.roundMessages || []) {
@@ -16,6 +16,7 @@ async function extractClaims(run, llmService, override = {}) {
           userPrompt: `Extract key claims from this agent response:\n\n${msg.content.slice(0, 3000)}`,
           override: { ...override, maxOutputTokens: 500 }
         });
+        if (onUsage) onUsage(result.usage);
 
         const parsed = parseJsonArray(result.text);
         for (const item of parsed) {

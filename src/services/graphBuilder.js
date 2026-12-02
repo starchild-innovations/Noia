@@ -1,6 +1,6 @@
 const { logger } = require("../utils/logger");
 
-async function buildArgumentGraph(claims, llmService, override = {}) {
+async function buildArgumentGraph(claims, llmService, override = {}, onUsage = null) {
   if (!claims || claims.length === 0) {
     return { nodes: [], edges: [] };
   }
@@ -25,6 +25,7 @@ async function buildArgumentGraph(claims, llmService, override = {}) {
       userPrompt: `Identify relationships between these claims:\n\n${claimList}`,
       override: { ...override, maxOutputTokens: 800 }
     });
+    if (onUsage) onUsage(result.usage);
 
     const parsed = parseEdges(result.text, limitedClaims);
     edges = parsed;

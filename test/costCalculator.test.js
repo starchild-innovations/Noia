@@ -106,3 +106,12 @@ describe("formatCost", () => {
     assert.strictEqual(formatCost(1.50), "~$1.50");
   });
 });
+
+describe("estimateRunCost covers the calls after the debate", () => {
+  it("includes title, memory, claim and graph calls", () => {
+    const r = estimateRunCost("gpt-4.1-mini", 400, 2, 3);
+    // debate alone: 2 rounds x 3 agents x 800 + 2000 synthesis = 6800 output tokens
+    assert.ok(r.breakdown.estimatedOutputTokens > 6800 + 2000, `got ${r.breakdown.estimatedOutputTokens}`);
+  });
+});
+
