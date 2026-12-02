@@ -1,5 +1,7 @@
 # NOIA - Scientific Agent Lab
 
+Published by [Starchild Innovations](https://starchildinnovations.com).
+
 Multi-agent AI discussion platform for scientific research. Three specialized agents (Research Synthesizer, Skeptical Reviewer, Innovation Strategist) debate topics across structured rounds, producing a 10-section synthesis report.
 
 ## Quick Start
@@ -225,6 +227,8 @@ npm test              # All 263 tests (unit + integration)
 22 unit test suites covering all services, storage backends, authentication, ownership, and orchestration. 26 integration tests covering HTTP endpoints, security headers, request tracing, and CRUD operations.
 
 ## License
+
+Copyright (C) 2026 Starchild Innovations LLC.
 
 GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later). See [LICENSE](LICENSE).
 

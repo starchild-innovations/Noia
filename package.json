@@ -1,6 +1,6 @@
 {
   "name": "scientific-agent-lab",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "description": "Local-first multi-agent scientific discussion lab",
   "main": "server.js",
   "scripts": {
@@ -20,7 +20,7 @@
     "openai",
     "express"
   ],
-  "author": "",
+  "author": "Starchild Innovations LLC",
   "license": "AGPL-3.0-or-later",
   "dependencies": {
     "@anthropic-ai/sdk": "^0.80.0",
