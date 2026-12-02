@@ -6,7 +6,7 @@ Multi-agent AI discussion platform for scientific research. Three specialized ag
 
 ## Quick Start
 
-Needs Node.js 22 or later and an OpenAI API key.
+Needs Node.js 22 or later and an OpenAI or Anthropic API key (set `LLM_PROVIDER=anthropic` for Anthropic).
 
 ```bash
 # 1. Get the code and install dependencies
@@ -16,7 +16,7 @@ npm install
 
 # 2. Configure environment
 cp .env.example .env
-# Edit .env - set OPENAI_API_KEY (required)
+# Edit .env - set OPENAI_API_KEY, or LLM_PROVIDER=anthropic and ANTHROPIC_API_KEY
 
 # 3. Build the web interface
 npm run build
@@ -179,6 +179,7 @@ All configuration is via environment variables. See [.env.example](.env.example)
 | `ALLOWED_HOSTS` | none | Extra host names Noia answers to. By default it answers only `localhost`, `127.0.0.1` and `[::1]`, and refuses changes sent from other sites. |
 | `LOG_DIR` | *(empty)* | Directory for log files (JSON lines, 10MB rotation) |
 | `NODE_ENV` | `development` | `production` enables strict security headers |
+| `FORCE_HTTPS` | `false` | Set to `true` when Noia is served over HTTPS (behind a TLS proxy), so browsers upgrade any http links. Leave it off for plain HTTP, including Docker on your network. |
 
 ## Deployment
 
@@ -201,7 +202,7 @@ The Docker image uses multi-stage builds, runs as non-root, and includes a healt
 - [ ] Set `ALLOWED_HOSTS` to your domain
 - [ ] Set `LOG_DIR=/app/logs` for file-based logging
 - [ ] Set `REQUIRE_AUTH=true` and create API keys via `POST /api/users`
-- [ ] Put behind a reverse proxy (nginx/caddy) with TLS, passing the original Host header (nginx: `proxy_set_header Host $host;`) so it matches `ALLOWED_HOSTS` and the browser's Origin
+- [ ] Put behind a reverse proxy (nginx/caddy) with TLS and set `FORCE_HTTPS=true`, passing the original Host header (nginx: `proxy_set_header Host $host;`) so it matches `ALLOWED_HOSTS` and the browser's Origin
 - [ ] Back up `data/` directory or SQLite database
 
 ## Security
@@ -222,8 +223,8 @@ To report a security problem, follow the [security policy](https://github.com/st
 
 ## Data and AI services
 
-- Research questions, the agents' drafts and their memory are sent to OpenAI, which also creates the embeddings for agent memory.
-- Anthropic can be chosen for the debate itself.
+- Research questions, the agents' drafts and their memory are sent to your provider: OpenAI by default, or Anthropic with `LLM_PROVIDER=anthropic`.
+- With an OpenAI key, OpenAI also creates the embeddings for agent memory recall. Without one, that recall is off.
 - If you turn on web search, your search queries go to Tavily.
 - Importing an arXiv paper downloads its PDF from arxiv.org.
 - Runs, reports and documents are stored on your own machine or server.

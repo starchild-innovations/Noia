@@ -44,7 +44,12 @@ async function start() {
 
   // ── Security headers ──
   app.use(helmet({
-    contentSecurityPolicy: config.nodeEnv === "production" ? undefined : false,
+    // Production uses Helmet's default CSP, minus upgrade-insecure-requests unless
+    // FORCE_HTTPS=true: over plain HTTP from another device it would rewrite every
+    // script and style request to https and leave a blank page.
+    contentSecurityPolicy: config.nodeEnv === "production"
+      ? { directives: { upgradeInsecureRequests: config.forceHttps ? [] : null } }
+      : false,
     crossOriginEmbedderPolicy: false
   }));
 

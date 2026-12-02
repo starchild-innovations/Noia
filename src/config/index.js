@@ -58,6 +58,8 @@ const config = {
   allowedHosts: process.env.ALLOWED_HOSTS || "",
   logLevel: process.env.LOG_LEVEL || "info",
   logDir: process.env.LOG_DIR || "",
+  // Set when Noia is served over HTTPS (for example behind a TLS proxy).
+  forceHttps: process.env.FORCE_HTTPS === "true",
   nodeEnv: process.env.NODE_ENV || "development"
 };
 
