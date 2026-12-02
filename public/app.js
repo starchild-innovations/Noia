@@ -20,6 +20,8 @@ const PRICING = {
   "o3": { input: 2.00, output: 8.00 },
   "o3-mini": { input: 1.10, output: 4.40 },
   "o4-mini": { input: 1.10, output: 4.40 },
+  "claude-sonnet-5-5": { input: 2.00, output: 10.00 },
+  "claude-sonnet-5": { input: 2.00, output: 10.00 },
   "claude-sonnet-4-20250514": { input: 3.00, output: 15.00 },
   "claude-3-5-sonnet-20241022": { input: 3.00, output: 15.00 },
   "claude-3-5-haiku-20241022": { input: 0.80, output: 4.00 },

@@ -60,7 +60,7 @@ src/
     documentService.js             PDF/text document ingestion
     snapshotService.js             Agent state snapshots & rollback
     memoryPruner.js                Agent memory summarization
-    costCalculator.js              Token cost tracking (17 models)
+    costCalculator.js              Token cost tracking (OpenAI and Anthropic models)
     safety.js                      Medical topic detection & disclaimers
     outputValidator.js             Structured output enforcement
     exportBuilder.js               Markdown/HTML report export
@@ -92,7 +92,7 @@ client/                            Svelte 5 frontend (20 components)
 - **Run management** - Branch from any round, compare runs side-by-side
 - **Evaluation** - Claim extraction, argument graph visualization, consensus metrics
 - **Export** - Markdown and HTML report export
-- **Cost tracking** - Real-time token counting and cost estimation for 17 models
+- **Cost tracking** - Real-time token counting and cost estimation for the OpenAI and Anthropic models it supports
 - **Usage dashboard** - Aggregated token/cost analytics by model, day, and run
 - **Medical safety** - Automatic keyword detection and disclaimer injection
 - **Templates** - Save, reuse, and share discussion configurations with other users

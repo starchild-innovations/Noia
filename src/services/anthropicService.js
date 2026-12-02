@@ -2,6 +2,18 @@ const Anthropic = require("@anthropic-ai/sdk");
 const { logger } = require("../utils/logger");
 const { AppError } = require("../utils/errors");
 
+// Current Claude models can decline a request (stop_reason "refusal"). Retrying
+// gives the same answer and bills each attempt, so fail once with a plain message.
+function assertNotRefused(response) {
+  if (response && response.stop_reason === "refusal") {
+    const err = new AppError("The model declined this request. Try rewording the topic.", 422, {
+      stop_details: response.stop_details || null
+    });
+    err.noRetry = true;
+    throw err;
+  }
+}
+
 class AnthropicService {
   constructor(config) {
     this.config = config;
@@ -47,6 +59,7 @@ class AnthropicService {
         if (response.stop_reason === "max_tokens") {
           logger.warn("Anthropic response hit max_tokens and may be cut off", { model, maxTokens });
         }
+        assertNotRefused(response);
 
         const text = (response.content || [])
           .filter((block) => block.type === "text")
@@ -71,6 +84,7 @@ class AnthropicService {
       } catch (error) {
         clearTimeout(timer);
         logger.warn("Anthropic call attempt failed", { attempt, message: error.message });
+        if (error && error.noRetry) throw error; // a declined request fails the same way again
 
         if (attempt >= maxAttempts) {
           throw new AppError("Anthropic generation failed after retries.", 502, {
@@ -128,6 +142,7 @@ class AnthropicService {
         if (message.stop_reason === "max_tokens") {
           logger.warn("Anthropic response hit max_tokens and may be cut off", { model, maxTokens });
         }
+        assertNotRefused(message);
         clearTimeout(timer);
 
         const text = (message.content || [])
@@ -153,6 +168,7 @@ class AnthropicService {
       } catch (error) {
         clearTimeout(timer);
         logger.warn("Anthropic stream attempt failed", { attempt, message: error.message });
+        if (error && error.noRetry) throw error; // a declined request fails the same way again
 
         if (attempt >= maxAttempts) {
           throw new AppError("Anthropic streaming failed after retries.", 502, {
