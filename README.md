@@ -1,10 +1,12 @@
-# NOIA - Scientific Agent Lab
+# Noia: Scientific Agent Lab
 
 Published by [Starchild Innovations](https://starchildinnovations.com).
 
 Multi-agent AI discussion platform for scientific research. Three specialized agents (Research Synthesizer, Skeptical Reviewer, Innovation Strategist) debate topics across structured rounds, producing a 10-section synthesis report.
 
 ## Quick Start
+
+Needs Node.js 22 or later and an OpenAI API key.
 
 ```bash
 # 1. Install dependencies
@@ -232,4 +234,6 @@ Copyright (C) 2026 Starchild Innovations LLC.
 
 GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later). See [LICENSE](LICENSE).
 
-If you run a modified version of this software as a network service, you must make the source of your modifications available to users of that service. For commercial licensing without AGPL obligations, contact the copyright holder.
+If you run a modified version of this software as a network service, you must make the source of your modifications available to users of that service. For a commercial license without the AGPL terms, see [Licensing](https://starchildinnovations.com/#licensing) or email support@starchildinnovations.com with "Noia commercial license" in the subject.
+
+Contributions are welcome under the [contributing guide](https://github.com/starchild-innovations/.github/blob/main/CONTRIBUTING.md). Because Noia is dual-licensed, pull requests need a signed contributor agreement.
