@@ -210,6 +210,16 @@ The Docker image uses multi-stage builds, runs as non-root, and includes a healt
 - **Error containment** - Stack traces stripped in production
 - **Write locking** - File store serializes concurrent writes per resource
 
+To report a security problem, follow the [security policy](https://github.com/starchild-innovations/.github/blob/main/SECURITY.md) rather than opening a public issue.
+
+## Data and AI services
+
+- Research questions, the agents' drafts and their memory are sent to OpenAI, which also creates the embeddings for agent memory.
+- Anthropic can be chosen for the debate itself.
+- If you turn on web search, your search queries go to Tavily.
+- Importing an arXiv paper downloads its PDF from arxiv.org.
+- Runs, reports and documents are stored on your own machine or server.
+
 ## Storage Backends
 
 **File (default):** JSON files in `data/` directory. Write-through locking prevents race conditions. Good for development and small deployments.

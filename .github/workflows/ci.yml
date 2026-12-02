@@ -46,7 +46,7 @@ jobs:
 
       - run: npm ci --include=optional
 
-      - name: Check for security issues
+      - name: npm audit (informational, does not fail the build)
         run: npm audit --omit=dev || true
 
   docker:
