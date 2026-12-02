@@ -108,7 +108,7 @@ async function start() {
   });
 
   const server = app.listen(config.port, () => {
-    logger.info(`Scientific Agent Lab running on http://localhost:${config.port} [${config.nodeEnv}]`);
+    logger.info(`NOIA - Scientific Agent Lab running on http://localhost:${config.port} [${config.nodeEnv}]`);
   });
 
   function gracefulShutdown(signal) {

@@ -8,7 +8,7 @@
 <a href="#newDiscussionForm" class="skip-link">Skip to main content</a>
 <header class="topbar" role="banner">
   <div>
-    <h1>Scientific Agent Lab</h1>
+    <h1>NOIA - Scientific Agent Lab</h1>
     <p class="subtitle">Persistent multi-agent scientific debate and synthesis</p>
   </div>
   <div class="topbar-actions">
