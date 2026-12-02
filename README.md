@@ -174,7 +174,8 @@ All configuration is via environment variables. See [.env.example](.env.example)
 | `STORAGE_BACKEND` | `file` | `file` or `sqlite` |
 | `REQUIRE_AUTH` | `false` | Enable API key authentication |
 | `HOST` | `127.0.0.1` | Address to listen on. Only this computer can connect by default; `0.0.0.0` allows other machines (the Docker image sets this), and Noia has no login unless `REQUIRE_AUTH=true`. |
-| `CORS_ORIGIN` | none | Comma-separated sites allowed to call the API from a browser. Noia's own page does not need this. |
+| `CORS_ORIGIN` | none | Comma-separated sites allowed to call the API from a browser. Noia's own page does not need this; set it only for a separate front-end. |
+| `ALLOWED_HOSTS` | none | Extra host names Noia answers to. By default it answers only `localhost`, `127.0.0.1` and `[::1]`, and refuses changes sent from other sites. |
 | `LOG_DIR` | *(empty)* | Directory for log files (JSON lines, 10MB rotation) |
 | `NODE_ENV` | `development` | `production` enables strict security headers |
 
@@ -196,7 +197,7 @@ The Docker image uses multi-stage builds, runs as non-root, and includes a healt
 ### Production Checklist
 
 - [ ] Set `NODE_ENV=production`
-- [ ] Set `CORS_ORIGIN` to your domain
+- [ ] Set `ALLOWED_HOSTS` to your domain
 - [ ] Set `LOG_DIR=/app/logs` for file-based logging
 - [ ] Set `REQUIRE_AUTH=true` and create API keys via `POST /api/users`
 - [ ] Put behind a reverse proxy (nginx/caddy) with TLS
@@ -242,7 +243,7 @@ node scripts/migrate-to-sqlite.js
 npm test              # All 263 tests (unit + integration)
 ```
 
-22 unit test suites covering all services, storage backends, authentication, ownership, and orchestration. 26 integration tests covering HTTP endpoints, security headers, request tracing, and CRUD operations.
+23 test files covering the services, storage backends, authentication, ownership, orchestration and the local request guard, including one integration file for the HTTP endpoints, security headers, request tracing and CRUD operations.
 
 ## License
 

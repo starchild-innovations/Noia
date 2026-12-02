@@ -6,6 +6,7 @@ const cors = require("cors");
 const rateLimit = require("express-rate-limit");
 const morgan = require("morgan");
 const { config } = require("./src/config");
+const { createLocalGuard } = require("./src/middleware/localGuard");
 const apiRouter = require("./src/routes/api");
 const { ensureBootstrap } = require("./src/storage/bootstrap");
 const { logger } = require("./src/utils/logger");
@@ -34,6 +35,10 @@ async function start() {
 
   // ── Request ID ──
   app.use(requestIdMiddleware());
+
+  // ── Local guard: right host, no cross-site writes ──
+  const splitList = (v) => (v ? v.split(",").map((s) => s.trim()).filter(Boolean) : []);
+  app.use(createLocalGuard({ allowedHosts: splitList(config.allowedHosts), allowedOrigins: splitList(config.corsOrigin) }));
 
   // ── Security headers ──
   app.use(helmet({
@@ -83,7 +88,6 @@ async function start() {
   ));
 
   app.use(express.json({ limit: "2mb" }));
-  app.use(express.urlencoded({ extended: true }));
 
   app.use("/api", apiRouter);
 

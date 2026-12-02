@@ -54,6 +54,8 @@ const config = {
   storageBackend: process.env.STORAGE_BACKEND || "file",
   sqlitePath: process.env.SQLITE_PATH || "",
   corsOrigin: process.env.CORS_ORIGIN || "",
+  // Extra host names Noia answers to, besides localhost/127.0.0.1/[::1].
+  allowedHosts: process.env.ALLOWED_HOSTS || "",
   logLevel: process.env.LOG_LEVEL || "info",
   logDir: process.env.LOG_DIR || "",
   nodeEnv: process.env.NODE_ENV || "development"

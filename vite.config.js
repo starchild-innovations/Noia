@@ -14,7 +14,18 @@ export default defineConfig({
     proxy: {
       "/api": {
         target: "http://127.0.0.1:3000",
-        changeOrigin: true
+        changeOrigin: true,
+        // The server refuses changes from other origins. Requests from this dev
+        // page are same-origin to Vite, so present them as the server's own
+        // origin; any other origin is passed through and still refused.
+        configure: (proxy) => {
+          proxy.on("proxyReq", (proxyReq, req) => {
+            const origin = req.headers.origin;
+            if (origin && /^http:\/\/(localhost|127\.0\.0\.1):5173$/.test(origin)) {
+              proxyReq.setHeader("origin", "http://127.0.0.1:3000");
+            }
+          });
+        }
       }
     }
   }
