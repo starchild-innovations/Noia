@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "description": "Local-first multi-agent scientific discussion lab",
   "main": "server.js",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js",

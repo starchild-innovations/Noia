@@ -16,10 +16,13 @@ npm install
 cp .env.example .env
 # Edit .env - set OPENAI_API_KEY (required)
 
-# 3. Start server
+# 3. Build the web interface
+npm run build
+
+# 4. Start server
 npm start
 
-# 4. Open browser
+# 5. Open browser
 # http://localhost:3000
 ```
 
@@ -54,7 +57,7 @@ src/
     documentService.js             PDF/text document ingestion
     snapshotService.js             Agent state snapshots & rollback
     memoryPruner.js                Agent memory summarization
-    costCalculator.js              Token cost tracking (13 models)
+    costCalculator.js              Token cost tracking (17 models)
     safety.js                      Medical topic detection & disclaimers
     outputValidator.js             Structured output enforcement
     exportBuilder.js               Markdown/HTML report export
@@ -80,13 +83,13 @@ client/                            Svelte 5 frontend (19 components)
 - **Streaming output** - Real-time SSE with 20 event types
 - **Dual LLM provider** - OpenAI + Anthropic with per-agent model overrides
 - **Web research** - Tavily search integration with source tracking
-- **Document ingestion** - PDF and text file upload, arXiv paper import
+- **Document ingestion** - PDF and text file upload, arXiv paper import (through the API; there is no screen for it yet)
 - **Agent memory** - Persistent memory with vector-indexed recall, auto-pruning, and snapshots
 - **Interactive mode** - Pause between rounds for user guidance
 - **Run management** - Branch from any round, compare runs side-by-side
 - **Evaluation** - Claim extraction, argument graph visualization, consensus metrics
 - **Export** - Markdown and HTML report export
-- **Cost tracking** - Real-time token counting and cost estimation for 16 models
+- **Cost tracking** - Real-time token counting and cost estimation for 17 models
 - **Usage dashboard** - Aggregated token/cost analytics by model, day, and run
 - **Medical safety** - Automatic keyword detection and disclaimer injection
 - **Templates** - Save, reuse, and share discussion configurations with other users
