@@ -12,8 +12,12 @@ const PRICING = {
   "o3-mini": { input: 1.10, output: 4.40 },
   "o4-mini": { input: 1.10, output: 4.40 },
   // Anthropic
+  "claude-opus-5-5": { input: 4.00, output: 20.00 },
   "claude-sonnet-5-5": { input: 2.00, output: 10.00 },
+  // Haiku 5.5: prompts up to 100K tokens; above that $0.50 / $2.50.
+  "claude-haiku-5-5": { input: 0.10, output: 0.50 },
   "claude-sonnet-5": { input: 2.00, output: 10.00 },
+  // Older and retired models, kept so costs of past runs still show.
   "claude-sonnet-4-20250514": { input: 3.00, output: 15.00 },
   "claude-3-5-sonnet-20241022": { input: 3.00, output: 15.00 },
   "claude-3-5-haiku-20241022": { input: 0.80, output: 4.00 },
