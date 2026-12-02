@@ -69,6 +69,8 @@ describe("FileStore", () => {
     const run1 = await store.createRunRecord({ topic: "first", title: "A", rounds: 2, settings: {} });
     run1.metadata = { status: "completed" };
     await store.saveRun(run1);
+    // Two runs created in the same millisecond would tie on date.
+    await new Promise((r) => setTimeout(r, 15));
 
     const run2 = await store.createRunRecord({ topic: "second", title: "B", rounds: 2, settings: {} });
     run2.metadata = { status: "running" };
