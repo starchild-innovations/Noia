@@ -21,6 +21,12 @@ function startRun(runId, orchestrator, params) {
     }
   };
 
+  // Remember how the run ended, so a stream that connects late still hears it.
+  const remember = (event) => (data) => { const e = activeRuns.get(runId); if (e) e.final = { event, data }; };
+  emitter.on("run-complete", remember("run-complete"));
+  emitter.on("run-cancelled", remember("run-cancelled"));
+  emitter.on("run-error", remember("error"));
+
   const promise = orchestrator
     .runDiscussion({ ...params, emitter, checkCancelled, waitForInput })
     .catch((error) => {
@@ -53,6 +59,11 @@ function cancelRun(runId) {
   if (!entry) return false;
   entry.cancel();
   return true;
+}
+
+function getRunFinal(runId) {
+  const entry = activeRuns.get(runId);
+  return entry ? entry.final || null : null;
 }
 
 function getRunEmitter(runId) {
@@ -102,4 +113,4 @@ function shutdownAll() {
   }
 }
 
-module.exports = { startRun, cancelRun, resumeRun, setPaused, getPausedState, getRunEmitter, getActiveRunIds, getActiveRunUserId, shutdownAll };
+module.exports = { startRun, cancelRun, resumeRun, setPaused, getPausedState, getRunEmitter, getRunFinal, getActiveRunIds, getActiveRunUserId, shutdownAll };

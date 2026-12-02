@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { startRun } = require("../src/orchestrator/runManager");
+const { startRun, getRunFinal } = require("../src/orchestrator/runManager");
 
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
@@ -40,5 +40,17 @@ describe("runManager", () => {
     const orchestrator = { runDiscussion: async ({ emitter }) => { await tick(1); emitter.emit("error", new Error("stray")); } };
     startRun("run-d", orchestrator, {});
     await tick();
+  });
+
+  it("remembers how a run ended, for a stream that connects late", async () => {
+    const failing = { runDiscussion: async () => { await tick(1); throw new Error("no key"); } };
+    startRun("run-e", failing, {});
+    await tick();
+    assert.deepEqual(getRunFinal("run-e"), { event: "error", data: { message: "no key" } });
+
+    const ok = { runDiscussion: async ({ emitter }) => { await tick(1); emitter.emit("run-complete", { runId: "run-f" }); } };
+    startRun("run-f", ok, {});
+    await tick();
+    assert.equal(getRunFinal("run-f").event, "run-complete");
   });
 });

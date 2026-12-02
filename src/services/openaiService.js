@@ -1,6 +1,7 @@
 const OpenAI = require("openai");
 const { logger } = require("../utils/logger");
 const { AppError } = require("../utils/errors");
+const { classifyProviderError } = require("./providerErrors");
 
 class OpenAIService {
   constructor(config) {
@@ -62,6 +63,9 @@ class OpenAIService {
       } catch (error) {
         clearTimeout(timer);
         logger.warn("OpenAI call attempt failed", { attempt, message: error.message });
+        if (error && error.noRetry) throw error;
+        const fatal = classifyProviderError("OpenAI", error, "OPENAI_API_KEY");
+        if (fatal) throw fatal; // a wrong key or empty account will not fix itself on retry
 
         if (attempt >= maxAttempts) {
           throw new AppError("OpenAI generation failed after retries.", 502, {
@@ -134,6 +138,9 @@ class OpenAIService {
       } catch (error) {
         clearTimeout(timer);
         logger.warn("OpenAI stream attempt failed", { attempt, message: error.message });
+        if (error && error.noRetry) throw error;
+        const fatal = classifyProviderError("OpenAI", error, "OPENAI_API_KEY");
+        if (fatal) throw fatal; // a wrong key or empty account will not fix itself on retry
 
         if (attempt >= maxAttempts) {
           throw new AppError("OpenAI streaming failed after retries.", 502, {

@@ -7,7 +7,7 @@ const { validateDiscussionRequest } = require("../services/outputValidator");
 const { AppError } = require("../utils/errors");
 const { DiscussionOrchestrator } = require("../orchestrator/discussionOrchestrator");
 const { AGENTS, getAgent, addAgent, removeAgent, DEFAULT_AGENTS } = require("../agents/registry");
-const { startRun, cancelRun, resumeRun, getPausedState, getRunEmitter, getActiveRunIds, getActiveRunUserId } = require("../orchestrator/runManager");
+const { startRun, cancelRun, resumeRun, getPausedState, getRunEmitter, getRunFinal, getActiveRunIds, getActiveRunUserId } = require("../orchestrator/runManager");
 const { buildMarkdownExport, buildHtmlExport } = require("../services/exportBuilder");
 const { ResearchService } = require("../services/researchService");
 const { calculateCost, estimateRunCost, formatCost } = require("../services/costCalculator");
@@ -320,24 +320,44 @@ router.delete("/discussions/:runId", (req, res) => {
   res.json({ ok: true, runId });
 });
 
-router.get("/discussions/:runId/stream", (req, res) => {
+router.get("/discussions/:runId/stream", async (req, res, next) => {
   const { runId } = req.params;
   assertActiveRunOwner(runId, req);
   const emitter = getRunEmitter(runId);
 
-  if (!emitter) {
-    return res.status(404).json({ error: "Run not found or already completed." });
-  }
-
-  res.writeHead(200, {
+  const openStream = () => res.writeHead(200, {
     "Content-Type": "text/event-stream",
     "Cache-Control": "no-cache",
     Connection: "keep-alive"
   });
-
   const send = (event, data) => {
     res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
+
+  if (!emitter) {
+    // The run ended a while ago: say how, instead of leaving the browser guessing.
+    let run = null;
+    try { run = await store.loadRun(runId); } catch { /* unknown run */ }
+    const status = run && run.metadata && run.metadata.status;
+    if (!run || !["completed", "failed", "cancelled"].includes(status)) {
+      return res.status(404).json({ error: "Run not found or already completed." });
+    }
+    try { assertRunOwner(run, req); } catch (error) { return next(error); }
+    openStream();
+    if (status === "failed") send("error", { message: run.metadata.error || "Discussion failed." });
+    else if (status === "cancelled") send("run-cancelled", { runId });
+    else send("run-complete", { runId, tokenUsage: run.metadata.tokenUsage || null });
+    return res.end();
+  }
+
+  openStream();
+
+  // The run may already have ended before this stream connected.
+  const final = getRunFinal(runId);
+  if (final) {
+    send(final.event, final.data);
+    return res.end();
+  }
 
   const onTitleUpdate = (d) => send("title-update", d);
   const onResearchStart = (d) => send("research-start", d);

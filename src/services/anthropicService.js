@@ -1,6 +1,7 @@
 const Anthropic = require("@anthropic-ai/sdk");
 const { logger } = require("../utils/logger");
 const { AppError } = require("../utils/errors");
+const { classifyProviderError } = require("./providerErrors");
 
 // Current Claude models can decline a request (stop_reason "refusal"). Retrying
 // gives the same answer and bills each attempt, so fail once with a plain message.
@@ -85,6 +86,8 @@ class AnthropicService {
         clearTimeout(timer);
         logger.warn("Anthropic call attempt failed", { attempt, message: error.message });
         if (error && error.noRetry) throw error; // a declined request fails the same way again
+        const fatal = classifyProviderError("Anthropic", error, "ANTHROPIC_API_KEY");
+        if (fatal) throw fatal; // a wrong key or empty account will not fix itself on retry
 
         if (attempt >= maxAttempts) {
           throw new AppError("Anthropic generation failed after retries.", 502, {
@@ -169,6 +172,8 @@ class AnthropicService {
         clearTimeout(timer);
         logger.warn("Anthropic stream attempt failed", { attempt, message: error.message });
         if (error && error.noRetry) throw error; // a declined request fails the same way again
+        const fatal = classifyProviderError("Anthropic", error, "ANTHROPIC_API_KEY");
+        if (fatal) throw fatal; // a wrong key or empty account will not fix itself on retry
 
         if (attempt >= maxAttempts) {
           throw new AppError("Anthropic streaming failed after retries.", 502, {
