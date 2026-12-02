@@ -18,7 +18,10 @@ class AnthropicService {
     this.assertReady();
 
     const model = override.model || this.config.model;
-    const maxTokens = override.maxOutputTokens || this.config.maxOutputTokens;
+    // Current Claude models think before answering, and thinking counts toward
+    // max_tokens, so small per-call limits (titles, memory updates) could leave no
+    // room for text. Use at least the configured limit; it is a ceiling, not a cost.
+    const maxTokens = Math.max(override.maxOutputTokens || 0, this.config.maxOutputTokens);
 
     let attempt = 0;
     const maxAttempts = Math.max(1, this.config.retries + 1);
@@ -41,6 +44,9 @@ class AnthropicService {
         );
 
         clearTimeout(timer);
+        if (response.stop_reason === "max_tokens") {
+          logger.warn("Anthropic response hit max_tokens and may be cut off", { model, maxTokens });
+        }
 
         const text = (response.content || [])
           .filter((block) => block.type === "text")
@@ -83,7 +89,10 @@ class AnthropicService {
     this.assertReady();
 
     const model = override.model || this.config.model;
-    const maxTokens = override.maxOutputTokens || this.config.maxOutputTokens;
+    // Current Claude models think before answering, and thinking counts toward
+    // max_tokens, so small per-call limits (titles, memory updates) could leave no
+    // room for text. Use at least the configured limit; it is a ceiling, not a cost.
+    const maxTokens = Math.max(override.maxOutputTokens || 0, this.config.maxOutputTokens);
 
     let attempt = 0;
     const maxAttempts = Math.max(1, this.config.retries + 1);
@@ -116,6 +125,9 @@ class AnthropicService {
         });
 
         const message = await stream.finalMessage();
+        if (message.stop_reason === "max_tokens") {
+          logger.warn("Anthropic response hit max_tokens and may be cut off", { model, maxTokens });
+        }
         clearTimeout(timer);
 
         const text = (message.content || [])
