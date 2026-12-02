@@ -9,7 +9,9 @@ Multi-agent AI discussion platform for scientific research. Three specialized ag
 Needs Node.js 22 or later and an OpenAI API key.
 
 ```bash
-# 1. Install dependencies
+# 1. Get the code and install dependencies
+git clone https://github.com/starchild-innovations/Noia.git
+cd Noia
 npm install
 
 # 2. Configure environment
