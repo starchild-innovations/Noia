@@ -29,8 +29,10 @@ const config = {
   },
   anthropic: {
     apiKey: process.env.ANTHROPIC_API_KEY || "",
-    model: process.env.ANTHROPIC_MODEL || "claude-sonnet-4-20250514",
-    maxOutputTokens: parseNumber(process.env.ANTHROPIC_MAX_OUTPUT_TOKENS, 4096),
+    // claude-sonnet-4-20250514 was retired on 2026-06-15.
+    model: process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5",
+    // Adaptive thinking counts toward max_tokens on current Claude models.
+    maxOutputTokens: parseNumber(process.env.ANTHROPIC_MAX_OUTPUT_TOKENS, 16000),
     retries: parseNumber(process.env.ANTHROPIC_RETRIES, 2),
     timeoutMs: parseNumber(process.env.ANTHROPIC_TIMEOUT_MS, 90000)
   },

@@ -33,11 +33,14 @@ const upload = multer({
   dest: path.join(os.tmpdir(), "noia-uploads"),
   limits: { fileSize: 10 * 1024 * 1024 }  // 10 MB
 });
+// The model runs use unless a request names one: the chosen provider's model.
+const DEFAULT_MODEL = config.llmProvider === "anthropic" ? config.anthropic.model : config.openai.model;
+
 const orchestrator = new DiscussionOrchestrator({
   store,
   openaiService: llmService,
   researchService,
-  defaultModel: config.llmProvider === "anthropic" ? config.anthropic.model : config.openai.model,
+  defaultModel: DEFAULT_MODEL,
   fullConfig: config,
   embeddingService,
   memoryPruner,
@@ -179,7 +182,7 @@ router.get("/runs/:runId", async (req, res, next) => {
 });
 
 router.get("/cost/estimate", (req, res) => {
-  const model = req.query.model || config.openai.model;
+  const model = req.query.model || DEFAULT_MODEL;
   const topicLength = parseInt(req.query.topicLength, 10) || 200;
   const rounds = parseInt(req.query.rounds, 10) || 4;
   const agentCount = parseInt(req.query.agentCount, 10) || 3;
@@ -281,7 +284,7 @@ router.post("/discussions", async (req, res, next) => {
     run.metadata = {
       status: "running",
       medicalTopic: false,
-      model: settings.model || config.openai.model,
+      model: settings.model || DEFAULT_MODEL,
       tokenUsage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 }
     };
     await store.saveRun(run);
@@ -676,7 +679,7 @@ router.post("/runs/:runId/branch", async (req, res, next) => {
     newRun.metadata = {
       status: "running",
       medicalTopic: false,
-      model: (sourceRun.metadata && sourceRun.metadata.model) || config.openai.model,
+      model: (sourceRun.metadata && sourceRun.metadata.model) || DEFAULT_MODEL,
       tokenUsage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 }
     };
     await store.saveRun(newRun);
