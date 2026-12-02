@@ -17,7 +17,7 @@ const config = {
   port: parseNumber(process.env.PORT, 3000),
   // Only this computer by default. Set HOST=0.0.0.0 to accept other machines (Docker does).
   host: process.env.HOST || "127.0.0.1",
-  llmProvider: process.env.LLM_PROVIDER || "openai",
+  llmProvider: (process.env.LLM_PROVIDER || "openai").trim().toLowerCase(),
   openai: {
     apiKey: process.env.OPENAI_API_KEY || "",
     model: process.env.OPENAI_MODEL || "gpt-4.1-mini",
