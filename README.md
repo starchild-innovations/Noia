@@ -33,7 +33,7 @@ npm start
 ```bash
 npm run dev          # Start backend server
 npm run dev:client   # Start Vite dev server (port 5173, proxies /api to 3000)
-npm test             # Run all tests (263 tests)
+npm test             # Run all tests
 npm run build        # Build frontend for production
 ```
 
@@ -42,10 +42,11 @@ npm run build        # Build frontend for production
 ```
 server.js                          Express entry point
 src/
-  config/index.js                  Environment configuration (31 vars)
+  config/index.js                  Environment configuration
   middleware/
     auth.js                        API key authentication (opt-in)
     requestId.js                   X-Request-Id tracing
+    localGuard.js                  Host check and cross-site write refusal
   routes/api.js                    REST API (30+ endpoints)
   orchestrator/
     discussionOrchestrator.js      Core multi-round discussion logic
@@ -163,7 +164,7 @@ Default is 4 rounds (configurable 2-8):
 
 ## Configuration
 
-All configuration is via environment variables. See [.env.example](.env.example) for the full list (31 variables).
+All configuration is via environment variables. See [.env.example](.env.example) for the full list.
 
 **Key settings:**
 
@@ -200,7 +201,7 @@ The Docker image uses multi-stage builds, runs as non-root, and includes a healt
 - [ ] Set `ALLOWED_HOSTS` to your domain
 - [ ] Set `LOG_DIR=/app/logs` for file-based logging
 - [ ] Set `REQUIRE_AUTH=true` and create API keys via `POST /api/users`
-- [ ] Put behind a reverse proxy (nginx/caddy) with TLS
+- [ ] Put behind a reverse proxy (nginx/caddy) with TLS, passing the original Host header (nginx: `proxy_set_header Host $host;`) so it matches `ALLOWED_HOSTS` and the browser's Origin
 - [ ] Back up `data/` directory or SQLite database
 
 ## Security
@@ -240,7 +241,7 @@ node scripts/migrate-to-sqlite.js
 ## Testing
 
 ```bash
-npm test              # All 263 tests (unit + integration)
+npm test              # All tests (unit + integration)
 ```
 
 23 test files covering the services, storage backends, authentication, ownership, orchestration and the local request guard, including one integration file for the HTTP endpoints, security headers, request tracing and CRUD operations.
