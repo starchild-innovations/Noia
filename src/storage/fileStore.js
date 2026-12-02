@@ -310,7 +310,7 @@ class FileStore {
 
   async loadTemplate(templateId) {
     const tmpl = await this.readJson(path.join(this.templatesDir, `${templateId}.json`), null);
-    if (!tmpl) throw new AppError(`Template not found: ${templateId}`, 404);
+    if (!tmpl) throw new AppError("Not found.", 404);
     return tmpl;
   }
 
@@ -449,7 +449,7 @@ class FileStore {
 
   async loadDocument(docId) {
     const doc = await this.readJson(path.join(this.documentsDir, `${docId}.json`), null);
-    if (!doc) throw new AppError(`Document not found: ${docId}`, 404);
+    if (!doc) throw new AppError("Not found.", 404);
     return doc;
   }
 

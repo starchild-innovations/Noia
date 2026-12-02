@@ -316,7 +316,7 @@ class SqliteStore {
 
   async loadTemplate(templateId) {
     const row = this.db.prepare("SELECT data FROM templates WHERE id = ?").get(templateId);
-    if (!row) throw new AppError(`Template not found: ${templateId}`, 404);
+    if (!row) throw new AppError("Not found.", 404);
     return JSON.parse(row.data);
   }
 
@@ -439,7 +439,7 @@ class SqliteStore {
 
   async loadDocument(docId) {
     const row = this.db.prepare("SELECT data FROM documents WHERE id = ?").get(docId);
-    if (!row) throw new AppError(`Document not found: ${docId}`, 404);
+    if (!row) throw new AppError("Not found.", 404);
     return JSON.parse(row.data);
   }
 
