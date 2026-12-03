@@ -443,6 +443,7 @@ function connectSSE(runId) {
       showToast("Discussion failed or connection lost.", "error");
     }
     finishRun();
+    loadHistory();
   });
 }
 

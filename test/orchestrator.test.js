@@ -109,6 +109,32 @@ describe("DiscussionOrchestrator", () => {
     assert.ok(llmService.calls.length >= 4);
   });
 
+  it("stops a run as soon as every agent fails, and says so", async () => {
+    const store = new MockStore();
+    const failing = {
+      calls: 0,
+      async generate() { this.calls++; const e = new Error("Connection error."); throw e; },
+      async generateStream() { this.calls++; throw new Error("Connection error."); }
+    };
+    const orchestrator = new DiscussionOrchestrator({ store, openaiService: failing, defaultModel: "test-model" });
+    const emitter = new EventEmitter();
+    const responses = [];
+    let runError = null;
+    emitter.on("agent-response", (d) => responses.push(d));
+    emitter.on("run-error", (d) => { runError = d; });
+    await assert.rejects(
+      orchestrator.runDiscussion({ topic: "t", title: "T", rounds: 3, settings: {}, emitter }),
+      /No agent could reach the model in round 1/
+    );
+    assert.match(runError.message, /No agent could reach the model/);
+    assert.ok(responses.length > 0);
+    for (const r of responses) {
+      assert.match(r.content, /^No reply: this agent could not reach the model/);
+      assert.doesNotMatch(r.content, /Not provided/);
+    }
+    assert.equal(store.runs["test-run-001"].metadata.status, "failed");
+  });
+
   it("respects cancellation between rounds", async () => {
     const store = new MockStore();
     const llmService = new MockLLMService();

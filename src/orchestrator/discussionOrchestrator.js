@@ -372,7 +372,9 @@ class DiscussionOrchestrator {
               logger.warn("Agent failed during round, continuing with fallback", {
                 agentId, round, attempt, error: agentError.message
               });
-              const fallbackContent = ensureAgentResponseStructure("");
+              // Say plainly that this agent did not reply, rather than showing an
+              // answer whose every section reads "Not provided."
+              const fallbackContent = `No reply: this agent could not reach the model (${agentError.message}). It is left out of this round.`;
               const fallback = {
                 agentId,
                 agentName: getAgent(agentId)?.name || agentId,
@@ -392,6 +394,9 @@ class DiscussionOrchestrator {
         });
 
         const messages = await Promise.all(agentPromises);
+        if (messages.length > 0 && messages.every((m) => m && m.error)) {
+          throw new Error(`No agent could reach the model in round ${round}: ${messages[0].error}`);
+        }
 
         if (checkCancelled && checkCancelled()) {
           run.metadata.status = "cancelled";

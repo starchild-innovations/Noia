@@ -234,6 +234,7 @@ export function connectSSE(runId) {
       addToast("Discussion failed or connection lost.", "error");
     }
     finishRun();
+    refreshHistory();
   });
 }
 

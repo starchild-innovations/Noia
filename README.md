@@ -15,7 +15,7 @@ cd Noia
 npm install
 
 # 2. Configure environment
-cp .env.example .env
+cp .env.example .env        # Windows (cmd/PowerShell): copy .env.example .env
 # Edit .env - set OPENAI_API_KEY, or LLM_PROVIDER=anthropic and ANTHROPIC_API_KEY
 
 # 3. Build the web interface
