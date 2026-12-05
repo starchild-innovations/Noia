@@ -1,6 +1,6 @@
 {
   "name": "noia",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "description": "Local-first multi-agent scientific discussion lab",
   "main": "server.js",
   "engines": {
