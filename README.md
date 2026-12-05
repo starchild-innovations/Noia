@@ -83,7 +83,7 @@ client/                            Svelte 5 frontend (20 components)
 ## Features
 
 - **Multi-agent debate** - Parallel agent execution across structured rounds (initial positions, cross-critique, convergence)
-- **Streaming output** - Real-time SSE with 20 event types
+- **Streaming output** - Real-time progress over Server-Sent Events (SSE)
 - **Dual LLM provider** - OpenAI + Anthropic with per-agent model overrides
 - **Web research** - background research from Tavily (when `TAVILY_API_KEY` is set) and optional agent web search through your provider, with source tracking
 - **Document ingestion** - PDF and text file upload, arXiv paper import (through the API; there is no screen for it yet)
@@ -231,6 +231,7 @@ To report a security problem, follow the [security policy](https://github.com/st
 - If `TAVILY_API_KEY` is set, each discussion topic is sent to Tavily for background research before the debate starts.
 - **Enable agent web search** lets the agents use your provider's own web search (OpenAI or Anthropic). Their search queries go to that provider, which bills each search separately; those search fees are not in Noia's cost figures.
 - Importing an arXiv paper downloads its PDF from arxiv.org.
+- Documents you import through the API (PDF, text or arXiv) are sent to OpenAI to create embeddings when you have an OpenAI key, and when a discussion uses a document, its most relevant passages go to your provider with the prompts.
 - Runs, reports and documents are stored on your own machine or server.
 
 ## Storage Backends
@@ -249,7 +250,7 @@ node scripts/migrate-to-sqlite.js
 npm test              # All tests (unit + integration)
 ```
 
-23 test files covering the services, storage backends, authentication, ownership, orchestration and the local request guard, including one integration file for the HTTP endpoints, security headers, request tracing and CRUD operations.
+The test files cover the services, storage backends, authentication, ownership, orchestration and the local request guard, including one integration file for the HTTP endpoints, security headers, request tracing and CRUD operations.
 
 ## License
 
