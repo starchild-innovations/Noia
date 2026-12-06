@@ -3,6 +3,18 @@ const { logger } = require("../utils/logger");
 const { AppError } = require("../utils/errors");
 const { classifyProviderError } = require("./providerErrors");
 
+// OpenAI rejects the reasoning setting on models that do not reason
+// ("Unsupported parameter: 'reasoning.effort' is not supported with this model"),
+// which includes the default gpt-4.1-mini. Send it only to the o-series and gpt-5 families.
+function supportsReasoningEffort(model) {
+  return /^(?:o\d|gpt-5)/i.test(String(model || "").trim());
+}
+
+function reasoningFor(model, effort) {
+  const value = String(effort || "").trim();
+  return value && supportsReasoningEffort(model) ? { effort: value } : undefined;
+}
+
 class OpenAIService {
   constructor(config) {
     this.config = config;
@@ -38,7 +50,7 @@ class OpenAIService {
             instructions: systemPrompt,
             input: userPrompt,
             max_output_tokens: maxOutputTokens,
-            reasoning: reasoningEffort ? { effort: reasoningEffort } : undefined,
+            reasoning: reasoningFor(model, reasoningEffort),
             ...(tools && tools.length > 0 ? { tools } : {})
           },
           { signal: controller.signal }
@@ -102,7 +114,7 @@ class OpenAIService {
             instructions: systemPrompt,
             input: userPrompt,
             max_output_tokens: maxOutputTokens,
-            reasoning: reasoningEffort ? { effort: reasoningEffort } : undefined,
+            reasoning: reasoningFor(model, reasoningEffort),
             stream: true,
             ...(tools && tools.length > 0 ? { tools } : {})
           },
@@ -199,4 +211,4 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-module.exports = { OpenAIService };
+module.exports = { OpenAIService, reasoningFor, supportsReasoningEffort };
