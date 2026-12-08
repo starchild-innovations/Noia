@@ -133,6 +133,8 @@ describe("DiscussionOrchestrator", () => {
       assert.doesNotMatch(r.content, /Not provided/);
     }
     assert.equal(store.runs["test-run-001"].metadata.status, "failed");
+    // The saved run keeps the reason; the page shows it under the run's status.
+    assert.match(store.runs["test-run-001"].metadata.error, /No agent could reach the model in round 1/);
   });
 
   it("respects cancellation between rounds", async () => {

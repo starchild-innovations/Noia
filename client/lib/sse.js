@@ -226,7 +226,7 @@ export function connectSSE(runId) {
     refreshHistory();
   });
 
-  source.addEventListener("error", (e) => {
+  source.addEventListener("error", async (e) => {
     try {
       const data = JSON.parse(e.data);
       addToast(data.message || "Discussion failed.", "error");
@@ -235,6 +235,11 @@ export function connectSSE(runId) {
     }
     finishRun();
     refreshHistory();
+    // Show the failed run, so its reason stays on the page after the notice has gone.
+    try {
+      const result = await api.getRun(runId);
+      if (result && result.run && !get(activeRunId)) currentRun.set(result.run);
+    } catch { /* the notice above is all we have */ }
   });
 }
 

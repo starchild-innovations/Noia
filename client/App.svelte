@@ -48,7 +48,7 @@
 <TopBar on:toggle-usage={() => showUsage = !showUsage} />
 <Toast />
 
-<main class="layout" role="main">
+<main class="layout">
   <section class="panel control-panel" aria-label="Discussion controls">
     <DiscussionForm />
   </section>

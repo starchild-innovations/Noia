@@ -7,7 +7,9 @@
   const dispatch = createEventDispatcher();
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions a11y_click_events_have_key_events -->
+<!-- A history row opens on click or Enter and holds its own Delete and Compare
+     buttons, so it stays a focusable list item rather than a button around buttons. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex a11y_no_noninteractive_element_interactions -->
 <div class="history-item" role="listitem" on:click={() => dispatch("load")}
   on:keydown={(e) => e.key === 'Enter' && dispatch("load")} tabindex="0">
   <h4>{run.title || run.topic}</h4>

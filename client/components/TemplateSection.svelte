@@ -78,10 +78,10 @@
 
 <div class="template-section">
   <div class="template-header">
-    <label>Templates</label>
+    <label for="templateSelect">Templates</label>
     <button type="button" class="save-template-btn" on:click={onSave}>Save as Template</button>
   </div>
-  <select bind:value={selectedId} on:change={onChange}>
+  <select id="templateSelect" bind:value={selectedId} on:change={onChange}>
     <option value="">-- Load Template --</option>
     {#each $templates as tmpl (tmpl.id)}
       <option value={tmpl.id}>{tmpl.shared ? "[Shared] " : ""}{tmpl.name}</option>

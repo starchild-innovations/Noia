@@ -34,15 +34,15 @@
 
 <h2>Create Agent</h2>
 <form on:submit|preventDefault={onSubmit} aria-label="Create custom agent">
-  <label>Agent Name</label>
-  <input type="text" bind:value={name} placeholder="e.g., Ethics Reviewer" required />
-  <label>Purpose</label>
-  <input type="text" bind:value={purpose} placeholder="One-line description" />
-  <label>Identity</label>
-  <textarea rows="3" bind:value={identity} placeholder="# Agent Name&#10;&#10;Role description..."></textarea>
-  <label>System Prompt</label>
-  <textarea rows="5" bind:value={system} placeholder="You are the... Responsibilities:..." required></textarea>
-  <label>Model (optional)</label>
-  <input type="text" bind:value={model} placeholder="Default model" />
+  <label for="newAgentName">Agent Name</label>
+  <input id="newAgentName" type="text" bind:value={name} placeholder="e.g., Ethics Reviewer" required />
+  <label for="newAgentPurpose">Purpose</label>
+  <input id="newAgentPurpose" type="text" bind:value={purpose} placeholder="One-line description" />
+  <label for="newAgentIdentity">Identity</label>
+  <textarea id="newAgentIdentity" rows="3" bind:value={identity} placeholder="# Agent Name&#10;&#10;Role description..."></textarea>
+  <label for="newAgentSystem">System Prompt</label>
+  <textarea id="newAgentSystem" rows="5" bind:value={system} placeholder="You are the... Responsibilities:..." required></textarea>
+  <label for="newAgentModel">Model (optional)</label>
+  <input id="newAgentModel" type="text" bind:value={model} placeholder="Default model" />
   <button type="submit">Create Agent</button>
 </form>

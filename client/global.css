@@ -163,6 +163,17 @@ button:disabled {
   color: var(--muted);
 }
 
+.run-error {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid #fca5a5;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 0.9rem;
+  word-wrap: break-word;
+}
+
 .rounds {
   display: flex;
   flex-direction: column;

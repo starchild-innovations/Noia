@@ -13,8 +13,12 @@
   }
 </script>
 
+<svelte:window on:keydown={(e) => { if ($compareData && e.key === "Escape") close(); }} />
+
 {#if $compareData}
-  <div class="compare-overlay" on:click|self={close}>
+  <!-- Clicking the dimmed backdrop closes the comparison; so do Escape and the Close button. -->
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <div class="compare-overlay" role="presentation" on:click|self={close}>
     <div class="compare-container">
       <div class="compare-header">
         <h2>Run Comparison</h2>

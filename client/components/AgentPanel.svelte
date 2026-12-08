@@ -55,21 +55,21 @@
 </script>
 
 <h2>Agent Memory</h2>
-<label>Agent</label>
-<select bind:value={$selectedAgentId}>
+<label for="memoryAgent">Agent</label>
+<select id="memoryAgent" bind:value={$selectedAgentId}>
   {#each $agents as agent (agent.id)}
     <option value={agent.id}>{agent.name}</option>
   {/each}
 </select>
-<textarea rows="12" bind:value={memoryText}></textarea>
+<textarea rows="12" bind:value={memoryText} aria-label="Agent memory"></textarea>
 <button class="btn-primary" on:click={saveMemory}>Save Memory</button>
 
 {#if $selectedAgentId}
   <AgentInsights agentId={$selectedAgentId} />
 {/if}
 
-<label>Model Override (blank = default)</label>
-<input type="text" bind:value={modelOverride} placeholder="e.g., gpt-4.1-mini" />
+<label for="agentModelOverride">Model Override (blank = default)</label>
+<input id="agentModelOverride" type="text" bind:value={modelOverride} placeholder="e.g., gpt-4.1-mini" />
 <button class="btn-primary" on:click={saveConfig}>Save Model</button>
 
 <hr />

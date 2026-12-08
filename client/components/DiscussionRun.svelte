@@ -58,6 +58,9 @@
         <span class="research-badge">{researchSources.length} sources</span>
       {/if}
     </span>
+    {#if run.metadata?.status === "failed"}
+      <div class="run-error" role="alert">This run failed: {run.metadata.error || "no reason was recorded."}</div>
+    {/if}
   </div>
 {:else if $activeRunId}
   <div class="run-meta">

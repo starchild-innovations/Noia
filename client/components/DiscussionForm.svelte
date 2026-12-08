@@ -90,15 +90,15 @@
 
 <h2>New Discussion</h2>
 <form id="newDiscussionForm" on:submit|preventDefault={onSubmit} aria-label="Create new discussion">
-  <label>Title (optional)</label>
-  <input type="text" bind:value={title} placeholder="e.g., Next-gen solid-state battery ideas" disabled={formLocked} />
+  <label for="discussionTitle">Title (optional)</label>
+  <input id="discussionTitle" type="text" bind:value={title} placeholder="e.g., Next-gen solid-state battery ideas" disabled={formLocked} />
 
-  <label>Topic</label>
-  <textarea rows="6" required bind:value={topic} on:input={updateCostEstimate}
+  <label for="discussionTopic">Topic</label>
+  <textarea id="discussionTopic" rows="6" required bind:value={topic} on:input={updateCostEstimate}
     placeholder="Describe the research topic, constraints, and goals..." disabled={formLocked}></textarea>
 
-  <label>Rounds (2-8)</label>
-  <input type="number" min="2" max="8" bind:value={rounds} on:input={updateCostEstimate} disabled={formLocked} />
+  <label for="discussionRounds">Rounds (2-8)</label>
+  <input id="discussionRounds" type="number" min="2" max="8" bind:value={rounds} on:input={updateCostEstimate} disabled={formLocked} />
 
   <label class="checkbox-label">
     <input type="checkbox" bind:checked={autoMemory} />
