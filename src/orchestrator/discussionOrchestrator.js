@@ -14,7 +14,20 @@ const {
   ensureMedicalDisclaimer
 } = require("../services/safety");
 const { createLLMServiceForProvider } = require("../services/llmFactory");
+const { sleepUnlessCancelled } = require("../services/cancellation");
 const { setPaused } = require("./runManager");
+
+// Hands the run's cancel signal to every model call a service makes, so a
+// cancelled run stops the request in flight instead of waiting for it.
+function bindCancelSignal(service, signal) {
+  if (!signal || !service) return service;
+  return {
+    generate: (args) => service.generate({ ...args, signal }),
+    generateStream: typeof service.generateStream === "function"
+      ? (args) => service.generateStream({ ...args, signal })
+      : undefined
+  };
+}
 
 class DiscussionOrchestrator {
   constructor({ store, openaiService, researchService, defaultModel, fullConfig, embeddingService, memoryPruner, documentService }) {
@@ -30,8 +43,10 @@ class DiscussionOrchestrator {
     this.agentRetryDelayMs = fullConfig?.agentRetryDelayMs ?? 2000;
   }
 
-  async runDiscussion({ topic, title, rounds, settings = {}, stages = null, emitter = null, existingRun = null, checkCancelled = null, waitForInput = null, startRound = 1 }) {
+  async runDiscussion({ topic, title, rounds, settings = {}, stages = null, emitter = null, existingRun = null, checkCancelled = null, waitForInput = null, startRound = 1, signal = null }) {
     const medicalTopic = isMedicalTopic(topic);
+    const isCancelled = () => Boolean((checkCancelled && checkCancelled()) || (signal && signal.aborted));
+    const llm = bindCancelSignal(this.openaiService, signal);
     const effectiveSettings = {
       model: settings.model || this.defaultModel,
       temperature: Number.isFinite(settings.temperature) ? settings.temperature : undefined,
@@ -57,11 +72,21 @@ class DiscussionOrchestrator {
 
     await this.store.saveRun(run);
 
+    // A cancelled run ends here: marked cancelled, with what it had so far and
+    // the tokens it used. Nothing after this point calls a model or writes memory.
+    const endCancelled = async () => {
+      run.metadata.status = "cancelled";
+      run.metadata.cancelledAt = new Date().toISOString();
+      await this.store.saveRun(run);
+      if (emitter) emitter.emit("run-cancelled", { runId: run.id });
+      return run;
+    };
+
     try {
       // Auto-title: generate a short title if none provided
       if (!run.title || run.title === topic) {
         try {
-          const generatedTitle = await this.generateTitle(topic, effectiveSettings, run.metadata.tokenUsage);
+          const generatedTitle = await this.generateTitle(topic, effectiveSettings, run.metadata.tokenUsage, llm);
           if (generatedTitle) {
             run.title = generatedTitle;
             await this.store.saveRun(run);
@@ -120,13 +145,7 @@ class DiscussionOrchestrator {
       }
 
       for (let round = startRound; round <= rounds; round += 1) {
-        if (checkCancelled && checkCancelled()) {
-          run.metadata.status = "cancelled";
-          run.metadata.cancelledAt = new Date().toISOString();
-          await this.store.saveRun(run);
-          if (emitter) emitter.emit("run-cancelled", { runId: run.id });
-          return run;
-        }
+        if (isCancelled()) return await endCancelled();
 
         const stage = resolveStage(round, rounds, stages);
 
@@ -167,8 +186,8 @@ class DiscussionOrchestrator {
             emitter.emit("tool-event", { round, agentId: "coordinator", ...evt });
           } : undefined;
 
-          let result = useStreaming && typeof this.openaiService.generateStream === "function"
-            ? await this.openaiService.generateStream({
+          let result = useStreaming && typeof llm.generateStream === "function"
+            ? await llm.generateStream({
                 systemPrompt: coordinatorSystemPrompt,
                 userPrompt: finalPrompt,
                 override: coordOverride,
@@ -176,7 +195,7 @@ class DiscussionOrchestrator {
                 onToolEvent: onCoordToolEvent,
                 tools: coordTools
               })
-            : await this.openaiService.generate({
+            : await llm.generate({
                 systemPrompt: coordinatorSystemPrompt,
                 userPrompt: finalPrompt,
                 override: coordOverride,
@@ -283,8 +302,8 @@ class DiscussionOrchestrator {
 
               const agentProvider = config.config && config.config.provider;
               const service = agentProvider && this.fullConfig
-                ? createLLMServiceForProvider(agentProvider, this.fullConfig)
-                : this.openaiService;
+                ? bindCancelSignal(createLLMServiceForProvider(agentProvider, this.fullConfig), signal)
+                : llm;
 
               const agentWebSearch = config.config?.webSearch;
               const useWebSearch = agentWebSearch !== undefined ? agentWebSearch : globalWebSearch;
@@ -353,6 +372,8 @@ class DiscussionOrchestrator {
               // A declined request (refusal) ends the run with its plain message;
               // a placeholder answer would only carry on to more paid calls.
               if (agentError && agentError.noRetry) throw agentError;
+              // Cancelled while this agent was failing: stop, do not retry.
+              if (isCancelled()) throw agentError;
               const isLast = attempt >= maxRetries;
               const transient = isTransientError(agentError);
 
@@ -365,7 +386,8 @@ class DiscussionOrchestrator {
                   round, agentId, agentName: getAgent(agentId)?.name || agentId,
                   attempt: attempt + 1, maxRetries, error: agentError.message
                 });
-                await sleep(delay);
+                await sleepUnlessCancelled(delay, signal);
+                if (isCancelled()) throw agentError; // cancelled during the pause: no further try
                 continue;
               }
 
@@ -394,16 +416,9 @@ class DiscussionOrchestrator {
         });
 
         const messages = await Promise.all(agentPromises);
+        if (isCancelled()) return await endCancelled();
         if (messages.length > 0 && messages.every((m) => m && m.error)) {
           throw new Error(`No agent could reach the model in round ${round}: ${messages[0].error}`);
-        }
-
-        if (checkCancelled && checkCancelled()) {
-          run.metadata.status = "cancelled";
-          run.metadata.cancelledAt = new Date().toISOString();
-          await this.store.saveRun(run);
-          if (emitter) emitter.emit("run-cancelled", { runId: run.id });
-          return run;
         }
 
         for (const message of messages) {
@@ -418,7 +433,7 @@ class DiscussionOrchestrator {
         if (compressionEnabled && round >= 2) {
           try {
             if (emitter) emitter.emit("compression-start", { round });
-            const summaryText = await this.generateRoundSummary(run, round, effectiveSettings);
+            const summaryText = await this.generateRoundSummary(run, round, effectiveSettings, llm);
             run.roundSummaries[round] = summaryText;
             await this.store.saveRun(run);
             if (emitter) emitter.emit("compression-complete", { round });
@@ -435,13 +450,7 @@ class DiscussionOrchestrator {
 
           const userInput = await waitForInput();
 
-          if (checkCancelled && checkCancelled()) {
-            run.metadata.status = "cancelled";
-            run.metadata.cancelledAt = new Date().toISOString();
-            await this.store.saveRun(run);
-            if (emitter) emitter.emit("run-cancelled", { runId: run.id });
-            return run;
-          }
+          if (isCancelled()) return await endCancelled();
 
           run._userInput = userInput || "";
           if (emitter) emitter.emit("round-resumed", { round: round + 1, userInput: run._userInput });
@@ -450,17 +459,23 @@ class DiscussionOrchestrator {
         }
       }
 
+      // Cancelled during the last round or the final report: stop before the
+      // memory update and the evaluation, which are further model calls.
+      if (isCancelled()) return await endCancelled();
+
       // Agent memory auto-update (opt-out via settings.autoMemory = false)
       if (settings.autoMemory !== false) {
         try {
           if (emitter) emitter.emit("memory-update-start", { runId: run.id });
-          await this.updateAgentMemories(run, agentConfigs, effectiveSettings);
+          await this.updateAgentMemories(run, agentConfigs, effectiveSettings, { llm, isCancelled });
+          if (isCancelled()) return await endCancelled();
           if (emitter) emitter.emit("memory-update-complete", { runId: run.id });
 
           // Auto-prune if memory has grown beyond threshold
           if (this.memoryPruner) {
             const threshold = this.fullConfig?.memoryPrune?.autoThreshold ?? 30;
             for (const agentId of getScientistAgentIds()) {
+              if (isCancelled()) break;
               try {
                 const shouldPrune = await this.memoryPruner.shouldAutoPrune(agentId, threshold);
                 if (shouldPrune) {
@@ -483,8 +498,10 @@ class DiscussionOrchestrator {
         const { extractClaims } = require("../services/claimExtractor");
         const { buildArgumentGraph, computeMetrics } = require("../services/graphBuilder");
         const countUsage = (usage) => accumulateUsage(run.metadata.tokenUsage, usage);
-        const claims = await extractClaims(run, this.openaiService, effectiveSettings, countUsage);
-        const graph = await buildArgumentGraph(claims, this.openaiService, effectiveSettings, countUsage);
+        const claims = await extractClaims(run, llm, effectiveSettings, countUsage, isCancelled);
+        if (isCancelled()) return await endCancelled();
+        const graph = await buildArgumentGraph(claims, llm, effectiveSettings, countUsage);
+        if (isCancelled()) return await endCancelled();
         const metrics = computeMetrics(graph, run);
         run.metadata.argumentGraph = graph;
         run.metadata.evaluationMetrics = metrics;
@@ -494,12 +511,16 @@ class DiscussionOrchestrator {
         logger.warn("Post-run evaluation failed", { error: evalError.message });
       }
 
+      if (isCancelled()) return await endCancelled();
+
       run.metadata.status = "completed";
       run.metadata.completedAt = new Date().toISOString();
       await this.store.saveRun(run);
       if (emitter) emitter.emit("run-complete", { runId: run.id, tokenUsage: run.metadata.tokenUsage });
       return run;
     } catch (error) {
+      // A model call stopped by Cancel lands here; that is a cancelled run, not a failed one.
+      if (isCancelled()) return await endCancelled();
       run.metadata.status = "failed";
       run.metadata.error = error.message;
       run.metadata.failedAt = new Date().toISOString();
@@ -511,7 +532,7 @@ class DiscussionOrchestrator {
     }
   }
 
-  async updateAgentMemories(run, agentConfigs, settings) {
+  async updateAgentMemories(run, agentConfigs, settings, { llm = this.openaiService, isCancelled = () => false } = {}) {
     const agentIds = getScientistAgentIds();
 
     const results = await Promise.allSettled(
@@ -529,7 +550,7 @@ class DiscussionOrchestrator {
         if (agentMessages.length === 0) return;
 
         const existingMemory = config.memory || "";
-        const result = await this.openaiService.generate({
+        const result = await llm.generate({
           systemPrompt: "You are a memory manager. Given an agent's responses from a discussion and their existing memory, produce 2-3 concise new lines to append to their memory. Focus on key learnings, positions taken, and areas for growth. Output ONLY the new lines to append, nothing else.",
           userPrompt: `Agent: ${agentId}\nTopic: ${run.topic}\n\nAgent responses:\n${agentMessages.join("\n\n")}\n\nExisting memory:\n${existingMemory}`,
           override: { ...settings, maxOutputTokens: 150 }
@@ -537,6 +558,8 @@ class DiscussionOrchestrator {
         accumulateUsage(run.metadata.tokenUsage, result.usage);
 
         const newLines = (result.text || "").trim();
+        // Cancelled while this reply was on its way: leave the memory as it was.
+        if (isCancelled()) return;
         if (newLines) {
           const updated = `${existingMemory.trimEnd()}\n\n## Session: ${run.id}\n${newLines}\n`;
           await this.store.writeAgentMemory(agentId, updated);
@@ -569,8 +592,8 @@ class DiscussionOrchestrator {
     }
   }
 
-  async generateTitle(topic, settings, usageTotals = null) {
-    const result = await this.openaiService.generate({
+  async generateTitle(topic, settings, usageTotals = null, llm = this.openaiService) {
+    const result = await llm.generate({
       systemPrompt: "You generate short, descriptive titles for scientific discussions. Respond with ONLY the title, no quotes or extra text.",
       userPrompt: `Generate a concise 5-8 word title for a scientific discussion about:\n${topic}`,
       override: { ...settings, maxOutputTokens: 60 }
@@ -580,11 +603,11 @@ class DiscussionOrchestrator {
     return title || null;
   }
 
-  async generateRoundSummary(run, upToRound, settings) {
+  async generateRoundSummary(run, upToRound, settings, llm = this.openaiService) {
     const roundsToSummarize = run.roundMessages.filter((r) => r.round <= upToRound);
     const transcript = serializeTranscript(roundsToSummarize);
 
-    const result = await this.openaiService.generate({
+    const result = await llm.generate({
       systemPrompt: "You summarize scientific discussion rounds. Produce a concise summary that preserves: key positions taken by each agent, main points of agreement, main disagreements, and any revised views. Keep it under 400 words. Output ONLY the summary.",
       userPrompt: `Summarize the following discussion rounds:\n\n${transcript}`,
       override: { ...settings, maxOutputTokens: 500 }
@@ -714,10 +737,6 @@ function isTransientError(error) {
   if (msg.includes("rate limit") || msg.includes("rate_limit")) return true;
   if (error.code === "ECONNRESET" || error.code === "ETIMEDOUT" || error.code === "ENOTFOUND") return true;
   return false;
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 module.exports = { DiscussionOrchestrator, collectPeerMessages, isTransientError };

@@ -10,11 +10,43 @@ const state = {
 
 const streamingCards = new Map();
 
+marked.use({ breaks: true, gfm: true });
+
+// Agent replies and reports are Markdown written by a model. The HTML it
+// produces is cleaned before it reaches the page: scripts, event handlers,
+// javascript: links, forms, frames and inline styles are removed. The same
+// rules as client/lib/markdown.mjs.
+const SANITIZE_OPTIONS = {
+  USE_PROFILES: { html: true },
+  FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "option", "iframe", "object", "embed", "base", "meta", "link"],
+  FORBID_ATTR: ["style", "srcset"]
+};
+
+const sanitizerReady = typeof DOMPurify !== "undefined" && DOMPurify.isSupported;
+if (sanitizerReady) {
+  DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+    if (node.tagName === "A" && node.hasAttribute("href")) {
+      node.setAttribute("target", "_blank");
+      node.setAttribute("rel", "noopener noreferrer");
+    }
+  });
+}
+
+function renderMarkdown(text) {
+  const source = text == null ? "" : String(text);
+  // Without a working sanitizer, show the text as plain text rather than as HTML.
+  if (!sanitizerReady) return `<pre class="plain-markdown">${escapeHtml(source)}</pre>`;
+  return DOMPurify.sanitize(marked.parse(source), SANITIZE_OPTIONS);
+}
+
 // --- Cost calculation (client-side, mirrors costCalculator.js) ---
 const PRICING = {
   "gpt-4.1": { input: 2.00, output: 8.00 },
   "gpt-4.1-mini": { input: 0.40, output: 1.60 },
   "gpt-4.1-nano": { input: 0.10, output: 0.40 },
+  "gpt-5.4": { input: 2.50, output: 15.00 },
+  "gpt-5.4-mini": { input: 0.75, output: 4.50 },
+  "gpt-5.4-nano": { input: 0.20, output: 1.25 },
   "gpt-4o": { input: 2.50, output: 10.00 },
   "gpt-4o-mini": { input: 0.15, output: 0.60 },
   "o3": { input: 2.00, output: 8.00 },
@@ -28,6 +60,10 @@ const PRICING = {
   "claude-fable-5-2": { input: 8.00, output: 40.00 },
   "claude-fable-5-1": { input: 10.00, output: 50.00 },
   "claude-fable-5": { input: 10.00, output: 50.00 },
+  // Mythos: the same models and prices as Fable, for verified organizations.
+  "claude-mythos-5-2": { input: 8.00, output: 40.00 },
+  "claude-mythos-5-1": { input: 10.00, output: 50.00 },
+  "claude-mythos-5": { input: 10.00, output: 50.00 },
   "claude-opus-5": { input: 5.00, output: 25.00 },
   "claude-opus-4-8": { input: 5.00, output: 25.00 },
   "claude-opus-4-7": { input: 5.00, output: 25.00 },
@@ -58,9 +94,19 @@ function clientCalculateCost(model, usage) {
 }
 
 function formatCost(cost) {
-  if (!cost || cost === 0) return "";
+  if (typeof cost !== "number" || !Number.isFinite(cost) || cost === 0) return "";
   if (cost < 0.01) return `~$${cost.toFixed(4)}`;
   return `~$${cost.toFixed(2)}`;
+}
+
+// The cost line in the comparison view. A run that used no tokens costs nothing
+// and says so; tokens with no price on record (an unlisted model) show "N/A".
+function compareCostLabel(cost, usage) {
+  if (cost == null) return "N/A";
+  const total = typeof cost === "number" ? cost : cost.totalCost;
+  if (typeof total !== "number" || !Number.isFinite(total)) return "N/A";
+  if (total === 0) return usage && usage.total_tokens > 0 ? "N/A" : "$0.00";
+  return formatCost(total);
 }
 
 const els = {
@@ -322,7 +368,7 @@ function connectSSE(runId) {
       if (streamCard) {
         streamCard.classList.remove("streaming");
         streamCard.querySelector(".msg-time").textContent = new Date(data.timestamp).toLocaleTimeString();
-        streamCard.querySelector(".msg-content").innerHTML = marked.parse(data.content || "");
+        streamCard.querySelector(".msg-content").innerHTML = renderMarkdown(data.content || "");
         streamingCards.delete(key);
       } else if (currentRoundCard) {
         appendMessageToRound(currentRoundCard, data);
@@ -359,7 +405,7 @@ function connectSSE(runId) {
     try {
       const data = JSON.parse(e.data);
       els.finalReport._rawText = "";
-      els.finalReport.innerHTML = marked.parse(data.report || "");
+      els.finalReport.innerHTML = renderMarkdown(data.report || "");
       els.finalReport.classList.remove("hidden");
       toggleRunButtons(true);
       if (data.tokenUsage) displayTokens(data.tokenUsage);
@@ -467,7 +513,7 @@ function scheduleMarkdownUpdate(element, rawTextSource) {
   if (element._mdTimer) return;
   const source = rawTextSource || element;
   element._mdTimer = setTimeout(() => {
-    element.innerHTML = marked.parse(source._rawText || "");
+    element.innerHTML = renderMarkdown(source._rawText || "");
     element._mdTimer = null;
   }, 80);
 }
@@ -751,7 +797,7 @@ function appendMessageToRound(roundCard, data) {
   msgCard.dataset.agentId = data.agentId || "";
   fragment.querySelector("h4").textContent = data.agentName || data.agentId;
   fragment.querySelector(".msg-time").textContent = new Date(data.timestamp).toLocaleTimeString();
-  fragment.querySelector(".msg-content").innerHTML = marked.parse(data.content || "");
+  fragment.querySelector(".msg-content").innerHTML = renderMarkdown(data.content || "");
   msgCard.classList.add(agentCssClass(data.agentId));
   roundCard.querySelector(".messages").appendChild(fragment);
   const appended = roundCard.querySelector(".messages").lastElementChild;
@@ -1002,7 +1048,7 @@ function renderRun(run) {
       const msgCard = msgFrag.querySelector(".msg-card");
       msgFrag.querySelector("h4").textContent = message.agentName || message.agentId;
       msgFrag.querySelector(".msg-time").textContent = new Date(message.timestamp).toLocaleTimeString();
-      msgFrag.querySelector(".msg-content").innerHTML = marked.parse(message.content || "");
+      msgFrag.querySelector(".msg-content").innerHTML = renderMarkdown(message.content || "");
       msgCard.classList.add(agentCssClass(message.agentId));
       msgCard.dataset.round = round.round;
       msgCard.dataset.agentId = message.agentId;
@@ -1030,7 +1076,7 @@ function renderRun(run) {
   }
 
   const finalText = run.finalReport || "";
-  els.finalReport.innerHTML = finalText ? marked.parse(finalText) : "";
+  els.finalReport.innerHTML = finalText ? renderMarkdown(finalText) : "";
   els.finalReport.classList.toggle("hidden", !finalText);
   toggleRunButtons(Boolean(finalText));
 
@@ -1159,8 +1205,8 @@ function renderComparison(data) {
 function renderCompareColumn(run, cost) {
   const metrics = run.metadata && run.metadata.evaluationMetrics;
   const metricsHtml = metrics ? renderCompareMetrics(metrics) : "<p>No evaluation metrics.</p>";
-  const finalHtml = run.finalReport ? marked.parse(run.finalReport) : "<p>No final report.</p>";
-  const costStr = cost ? formatCost(cost.totalCost || cost) : "N/A";
+  const finalHtml = run.finalReport ? renderMarkdown(run.finalReport) : "<p>No final report.</p>";
+  const costStr = compareCostLabel(cost, run.metadata && run.metadata.tokenUsage);
   return `
     <h3>${escapeHtml(run.title || run.topic)}</h3>
     <p class="compare-meta">${escapeHtml(run.id)}</p>

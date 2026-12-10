@@ -86,7 +86,7 @@ client/                            Svelte 5 frontend (20 components)
 - **Streaming output** - Real-time progress over Server-Sent Events (SSE)
 - **Dual LLM provider** - OpenAI + Anthropic with per-agent model overrides
 - **Web research** - background research from Tavily (when `TAVILY_API_KEY` is set) and optional agent web search through your provider, with source tracking
-- **Document ingestion** - PDF and text file upload, arXiv paper import (through the API; there is no screen for it yet)
+- **Document ingestion** - PDF and text file upload, arXiv paper import (through the API; there is no screen for it yet). A run uses the documents listed in its `settings.documentIds`.
 - **Agent memory** - Persistent memory with vector-indexed recall, auto-pruning, and snapshots
 - **Interactive mode** - Pause between rounds for user guidance
 - **Run management** - Branch from any round, compare runs side-by-side
@@ -132,10 +132,10 @@ Default is 4 rounds (configurable 2-8):
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/health` | Health check with metrics (uptime, memory, active runs) |
+| GET | `/api/health` | Health check with metrics (uptime, memory, active runs). With `REQUIRE_AUTH=true` it needs no key and returns only the status and time. |
 | POST | `/api/discussions` | Create new discussion |
 | GET | `/api/discussions/active` | List active run IDs |
-| DELETE | `/api/discussions/:runId` | Cancel running discussion |
+| DELETE | `/api/discussions/:runId` | Cancel running discussion. The model call in progress is stopped and the run ends as `cancelled`; tokens already used still count. |
 | GET | `/api/discussions/:runId/stream` | SSE event stream |
 | POST | `/api/discussions/:runId/input` | Provide input during pause |
 | GET | `/api/runs` | List runs (paginated) |
@@ -152,6 +152,8 @@ Default is 4 rounds (configurable 2-8):
 | POST/GET | `/api/agents/:id/snapshot(s)` | Memory snapshots |
 | POST | `/api/agents/:id/prune-memory` | Prune old memory |
 | POST | `/api/agents` | Create custom agent |
+| GET/PUT | `/api/agents/:id/config` | Agent files and model override |
+| DELETE | `/api/agents/:id` | Delete a custom agent with its memory, session logs and snapshots (the four built-in agents cannot be deleted) |
 | GET/POST/DELETE | `/api/templates` | Template CRUD (ownership-scoped) |
 | PUT | `/api/templates/:id/share` | Toggle template sharing |
 | POST | `/api/documents/upload` | Upload document (10MB) |
@@ -159,7 +161,8 @@ Default is 4 rounds (configurable 2-8):
 | GET/DELETE | `/api/documents/:id` | Document management (ownership-scoped) |
 | GET | `/api/cost/estimate` | Cost estimation |
 | GET | `/api/usage` | Aggregated usage dashboard data |
-| POST/GET/DELETE | `/api/users` | User management (admin) |
+| POST | `/api/users` | Create a user and its API key (admin) |
+| DELETE | `/api/users/:userId` | Delete a user (admin) |
 | GET | `/api/users/me` | Current user info |
 
 ## Configuration
@@ -176,12 +179,12 @@ All configuration is via environment variables. See [.env.example](.env.example)
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Anthropic model for the debate |
 | `ANTHROPIC_MAX_OUTPUT_TOKENS` | `16000` | Token ceiling for every Anthropic call, including the model's thinking. Smaller per-call limits are raised to this. |
 | `STORAGE_BACKEND` | `file` | `file` or `sqlite` |
-| `REQUIRE_AUTH` | `false` | Enable API key authentication |
+| `REQUIRE_AUTH` | `false` | Require an `X-API-Key` header on every API request except `/api/health`. For scripts and other API clients: Noia's own web page cannot send the header, so with this on the page cannot load runs or start a discussion. |
 | `HOST` | `127.0.0.1` | Address to listen on. Only this computer can connect by default; to use Noia from other machines, set this computer's network address here, or `0.0.0.0` plus that address or name in `ALLOWED_HOSTS` (the Docker image sets `0.0.0.0`). Noia has no login unless `REQUIRE_AUTH=true`. |
 | `CORS_ORIGIN` | none | Comma-separated sites allowed to call the API from a browser. Noia's own page does not need this; set it only for a separate front-end. |
 | `ALLOWED_HOSTS` | none | Extra host names Noia answers to. By default it answers only `localhost`, `127.0.0.1` and `[::1]`, and refuses changes sent from other sites. |
 | `LOG_DIR` | *(empty)* | Directory for log files (JSON lines, 10MB rotation) |
-| `NODE_ENV` | `development` | `production` enables strict security headers |
+| `NODE_ENV` | `development` | `production` hides error details in replies and logs only failed requests. The security headers are the same in every mode. |
 | `FORCE_HTTPS` | `false` | Set to `true` when Noia is served over HTTPS (behind a TLS proxy), so browsers upgrade any http links. Leave it off for plain HTTP, including Docker on your network. |
 
 ## Deployment
@@ -204,17 +207,18 @@ The Docker image uses multi-stage builds, runs as non-root, and includes a healt
 - [ ] Set `NODE_ENV=production`
 - [ ] Set `ALLOWED_HOSTS` to your domain
 - [ ] Set `LOG_DIR=/app/logs` for file-based logging
-- [ ] Set `REQUIRE_AUTH=true` and create API keys via `POST /api/users`
+- [ ] For API clients, set `REQUIRE_AUTH=true` and `ADMIN_API_KEY`, then create API keys via `POST /api/users`. Noia's own web page cannot send an API key, so to use the page on a shared server leave this off and protect Noia at the reverse proxy instead (for example HTTP basic auth, or an allow-list of addresses).
 - [ ] Put behind a reverse proxy (nginx/caddy) with TLS and set `FORCE_HTTPS=true`, passing the original Host header (nginx: `proxy_set_header Host $host;`) so it matches `ALLOWED_HOSTS` and the browser's Origin
 - [ ] Back up `data/` directory or SQLite database
 
 ## Security
 
-- **Helmet** - Security headers (CSP in production, X-Content-Type-Options, HSTS)
+- **Helmet** - Security headers in every mode (Content-Security-Policy, X-Content-Type-Options, HSTS)
+- **Model output is cleaned** - Agent replies and reports are Markdown from a model; the HTML it produces is sanitized (DOMPurify) before the page shows it, so markup in a reply cannot run scripts
 - **CORS** - Configurable origin whitelist
-- **Rate limiting** - 120 req/min API, 10 req/min discussion creation, SSE exempt
-- **Authentication** - Opt-in API key auth via `X-API-Key` header with SHA-256 hashed storage
-- **User isolation** - Runs, documents, and templates scoped to their owner; active discussions owner-checked
+- **Rate limiting** - 120 req/min API, 10 per minute for starting a discussion or a branch, SSE exempt
+- **Authentication** - Opt-in API key auth via `X-API-Key` header with SHA-256 hashed storage (for API clients; the web page cannot send a key)
+- **User isolation** - Runs, documents, and templates scoped to their owner; active discussions owner-checked; a run can only use documents its caller may read
 - **Admin controls** - Agent memory/config writes, agent creation/deletion require admin when auth enabled
 - **Request tracing** - `X-Request-Id` on all requests and error responses
 - **Path traversal protection** - All path parameters validated

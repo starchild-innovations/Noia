@@ -103,10 +103,29 @@ async function ensureBootstrap() {
     await createIfMissing(path.join(agentDir, "memory.md"), seed.memory + "\n");
   }
 
-  // Discover custom agents added to disk
-  const agentEntries = await fs.readdir(path.join(config.dataDir, "agents"), { withFileTypes: true });
-  const agentIds = agentEntries.filter((e) => e.isDirectory()).map((e) => e.name);
+  // Discover custom agents added to disk. A folder only counts as an agent when
+  // it has an identity and a system prompt: a leftover or half-made folder would
+  // otherwise join every debate and fail it ("Agent configuration missing").
+  const agentsRoot = path.join(config.dataDir, "agents");
+  const agentEntries = await fs.readdir(agentsRoot, { withFileTypes: true });
+  const agentIds = [];
+  for (const entry of agentEntries) {
+    if (!entry.isDirectory()) continue;
+    if (await isCompleteAgent(path.join(agentsRoot, entry.name))) agentIds.push(entry.name);
+  }
   reloadFromDisk(agentIds);
+}
+
+async function isCompleteAgent(agentDir) {
+  for (const fileName of ["identity.md", "system.md"]) {
+    try {
+      const text = await fs.readFile(path.join(agentDir, fileName), "utf8");
+      if (!text) return false;
+    } catch (_error) {
+      return false;
+    }
+  }
+  return true;
 }
 
 async function createIfMissing(filePath, content) {

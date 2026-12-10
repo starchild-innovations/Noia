@@ -444,3 +444,26 @@ describe("SqliteStore", () => {
     assert.deepStrictEqual(ids, ["doc-1", "doc-3"]);
   });
 });
+
+describe("SqliteStore.deleteAgent", () => {
+  it("removes the agent with its sessions, snapshots and memory index", async () => {
+    const db = createStore();
+    try {
+      await db.createAgent("custom-one", { identity: "# One\n", system: "You are one.\n", memory: "# Memory\n" });
+      await db.createAgent("custom-two", { identity: "# Two\n", system: "You are two.\n", memory: "# Memory\n" });
+      await db.appendAgentSessionEntry("custom-one", "run-1", { round: 1 });
+      await db.saveSnapshot("custom-one", { id: "snap-1", label: null, createdAt: new Date().toISOString(), memory: "m" });
+      await db.saveMemoryEmbeddings("custom-one", { agentId: "custom-one", chunks: [] });
+
+      await db.deleteAgent("custom-one");
+
+      assert.deepEqual(await db.listAgents(), ["custom-two"]);
+      assert.equal(await db.countAgentSessions("custom-one"), 0);
+      assert.deepEqual(await db.listSnapshotsMeta("custom-one"), []);
+      assert.equal(await db.loadMemoryEmbeddings("custom-one"), null);
+      assert.equal((await db.loadAgent("custom-two")).agentId, "custom-two");
+    } finally {
+      db.close();
+    }
+  });
+});

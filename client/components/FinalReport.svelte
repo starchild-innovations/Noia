@@ -1,9 +1,9 @@
 <script>
-  import { marked } from "marked";
+  import { renderMarkdown } from "../lib/markdown.mjs";
 
   export let report;
 
-  $: html = marked.parse(report || "");
+  $: html = renderMarkdown(report || "");
 </script>
 
 <article class="final-report" aria-label="Final report">

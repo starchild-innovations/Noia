@@ -68,3 +68,89 @@ describe("OpenAI reasoning setting", () => {
     assert.equal(seenOverride[0].reasoning, undefined);
   });
 });
+
+describe("OpenAI calls: failure reason, stream timeout, cancel", () => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function bare(config = {}) {
+    return new OpenAIService({ apiKey: "sk-test", model: "gpt-4.1-mini", maxOutputTokens: 100, reasoningEffort: "", retries: 1, timeoutMs: 5000, ...config });
+  }
+
+  // Waits, or fails at once when the request is aborted, as the real client does.
+  const waitOrAbort = (ms, signal) => new Promise((resolve, reject) => {
+    const aborted = () => reject(Object.assign(new Error("Request was aborted."), { name: "APIUserAbortError" }));
+    if (signal.aborted) return aborted();
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener("abort", () => { clearTimeout(timer); aborted(); }, { once: true });
+  });
+
+  // A stream that sends `count` pieces, `gapMs` apart, and stops when its request is aborted.
+  function steadyStream(count, gapMs) {
+    return async (_body, options) => (async function* () {
+      for (let i = 0; i < count; i += 1) {
+        await waitOrAbort(gapMs, options.signal);
+        yield { type: "response.output_text.delta", delta: `piece${i} ` };
+      }
+      yield { type: "response.completed", response: { usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 }, output: [] } };
+    })();
+  }
+
+  it("the error after retries says what went wrong (a rate limit)", async () => {
+    const service = bare();
+    let calls = 0;
+    service.client = { responses: { create: async () => { calls += 1; throw Object.assign(new Error("429 Rate limit reached for requests"), { status: 429 }); } } };
+    await assert.rejects(
+      service.generateStream({ systemPrompt: "s", userPrompt: "u" }),
+      (err) => {
+        assert.equal(err.statusCode, 502);
+        assert.match(err.message, /^OpenAI did not answer after 2 tries: rate limited \(429\): 429 Rate limit reached for requests\.$/);
+        return true;
+      }
+    );
+    assert.equal(calls, 2);
+  });
+
+  it("a long reply that keeps streaming is not cut off by the timeout", async () => {
+    const service = bare({ timeoutMs: 120, retries: 0 });
+    let calls = 0;
+    const stream = steadyStream(10, 40); // 400 ms in all, never 120 ms without data
+    service.client = { responses: { create: (body, options) => { calls += 1; return stream(body, options); } } };
+    const result = await service.generateStream({ systemPrompt: "s", userPrompt: "u" });
+    assert.match(result.text, /^piece0 .*piece9$/);
+    assert.equal(calls, 1);
+  });
+
+  it("a stream that goes quiet still times out, and says so", async () => {
+    const service = bare({ timeoutMs: 1000, retries: 0 });
+    service.client = { responses: { create: steadyStream(3, 30000) } };
+    const started = Date.now();
+    await assert.rejects(
+      service.generateStream({ systemPrompt: "s", userPrompt: "u" }),
+      /^AppError: OpenAI did not answer after 1 try: no data arrived for 1 second \(timeout\)\.$/
+    );
+    assert.ok(Date.now() - started < 3000);
+  });
+
+  it("cancelling stops the call in flight and is not retried", async () => {
+    const service = bare({ retries: 2 });
+    let calls = 0;
+    const stream = steadyStream(50, 20);
+    service.client = { responses: { create: (body, options) => { calls += 1; return stream(body, options); } } };
+    const controller = new AbortController();
+    const pending = service.generateStream({ systemPrompt: "s", userPrompt: "u", signal: controller.signal });
+    setTimeout(() => controller.abort(), 70);
+    const started = Date.now();
+    await assert.rejects(pending, (err) => {
+      assert.equal(err.cancelled, true);
+      assert.equal(err.noRetry, true);
+      assert.equal(err.message, "The discussion was cancelled.");
+      return true;
+    });
+    assert.ok(Date.now() - started < 500);
+    assert.equal(calls, 1);
+
+    // Already cancelled: no request is made at all.
+    await assert.rejects(service.generate({ systemPrompt: "s", userPrompt: "u", signal: controller.signal }), /cancelled/);
+    assert.equal(calls, 1);
+  });
+});

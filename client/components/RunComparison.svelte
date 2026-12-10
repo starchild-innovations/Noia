@@ -1,16 +1,11 @@
 <script>
-  import { marked } from "marked";
+  import { renderMarkdown } from "../lib/markdown.mjs";
   import { compareData } from "../stores.js";
-  import { formatCost } from "../lib/costs.js";
+  import { compareCostLabel } from "../lib/costs.js";
   import { escapeHtml } from "../lib/utils.js";
   import MetricsDisplay from "./MetricsDisplay.svelte";
 
   function close() { $compareData = null; }
-
-  function renderCostStr(cost) {
-    if (!cost) return "N/A";
-    return formatCost(cost.totalCost || cost) || "N/A";
-  }
 </script>
 
 <svelte:window on:keydown={(e) => { if ($compareData && e.key === "Escape") close(); }} />
@@ -42,7 +37,7 @@
           <div class="compare-col">
             <h3>{run.title || run.topic}</h3>
             <p class="compare-meta">{run.id}</p>
-            <p class="compare-meta">Status: {run.metadata ? run.metadata.status : "unknown"} | Cost: {renderCostStr(cost)}</p>
+            <p class="compare-meta">Status: {run.metadata ? run.metadata.status : "unknown"} | Cost: {compareCostLabel(cost, run.metadata?.tokenUsage)}</p>
             <h4>Metrics</h4>
             {#if run.metadata?.evaluationMetrics}
               <MetricsDisplay metrics={run.metadata.evaluationMetrics} />
@@ -52,7 +47,7 @@
             <h4>Final Report</h4>
             <div class="compare-report">
               {#if run.finalReport}
-                {@html marked.parse(run.finalReport)}
+                {@html renderMarkdown(run.finalReport)}
               {:else}
                 <p>No final report.</p>
               {/if}

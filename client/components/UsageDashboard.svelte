@@ -36,7 +36,11 @@
   $: maxDayCost = dayEntries.length > 0 ? Math.max(...dayEntries.map(([, d]) => d.totalCost)) : 1;
 </script>
 
-<div class="usage-overlay" on:click|self={onClose} role="button" tabindex="-1" on:keydown={(e) => e.key === "Escape" && onClose()}>
+<!-- Escape closes the overlay wherever the keyboard focus is; so do the backdrop and the Close button. -->
+<svelte:window on:keydown={(e) => { if (e.key === "Escape") onClose(); }} />
+
+<!-- svelte-ignore a11y_click_events_have_key_events -->
+<div class="usage-overlay" on:click|self={onClose} role="presentation">
   <div class="usage-panel">
     <div class="usage-header">
       <h2>Usage Dashboard</h2>

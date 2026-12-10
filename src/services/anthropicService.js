@@ -1,7 +1,8 @@
 const Anthropic = require("@anthropic-ai/sdk");
 const { logger } = require("../utils/logger");
 const { AppError } = require("../utils/errors");
-const { classifyProviderError } = require("./providerErrors");
+const { classifyProviderError, describeProviderFailure } = require("./providerErrors");
+const { RunCancelledError, throwIfCancelled, linkCancel, createIdleTimeout, sleepUnlessCancelled } = require("./cancellation");
 
 // Current Claude models can decline a request (stop_reason "refusal"). Retrying
 // gives the same answer and bills each attempt, so fail once with a plain message.
@@ -27,7 +28,8 @@ class AnthropicService {
     }
   }
 
-  async generate({ systemPrompt, userPrompt, override = {}, tools }) {
+  // `signal` is the run's cancel signal: aborting it stops the request in flight.
+  async generate({ systemPrompt, userPrompt, override = {}, tools, signal }) {
     this.assertReady();
 
     const model = override.model || this.config.model;
@@ -41,8 +43,10 @@ class AnthropicService {
 
     while (attempt < maxAttempts) {
       attempt += 1;
+      throwIfCancelled(signal);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
+      const unlink = linkCancel(signal, controller);
+      const timeout = createIdleTimeout(controller, this.config.timeoutMs);
 
       try {
         const response = await this.client.messages.create(
@@ -56,7 +60,7 @@ class AnthropicService {
           { signal: controller.signal }
         );
 
-        clearTimeout(timer);
+        timeout.clear();
         if (response.stop_reason === "max_tokens") {
           logger.warn("Anthropic response hit max_tokens and may be cut off", { model, maxTokens });
         }
@@ -83,26 +87,30 @@ class AnthropicService {
         const sources = extractWebSources(response);
         return { text, usage, sources };
       } catch (error) {
-        clearTimeout(timer);
+        timeout.clear();
+        if (signal && signal.aborted) throw new RunCancelledError();
         logger.warn("Anthropic call attempt failed", { attempt, message: error.message });
         if (error && error.noRetry) throw error; // a declined request fails the same way again
         const fatal = classifyProviderError("Anthropic", error, "ANTHROPIC_API_KEY");
         if (fatal) throw fatal; // a wrong key or empty account will not fix itself on retry
 
         if (attempt >= maxAttempts) {
-          throw new AppError("Anthropic generation failed after retries.", 502, {
+          const reason = describeProviderFailure(error, { timedOut: timeout.timedOut, timeoutMs: this.config.timeoutMs });
+          throw new AppError(`Anthropic did not answer after ${attempt} ${attempt === 1 ? "try" : "tries"}: ${reason}.`, 502, {
             message: error.message
           });
         }
 
-        await sleep(350 * attempt);
+        await sleepUnlessCancelled(350 * attempt, signal);
+      } finally {
+        unlink();
       }
     }
 
     throw new AppError("Anthropic generation failed unexpectedly.", 502);
   }
 
-  async generateStream({ systemPrompt, userPrompt, override = {}, onToken, onToolEvent, tools }) {
+  async generateStream({ systemPrompt, userPrompt, override = {}, onToken, onToolEvent, tools, signal }) {
     this.assertReady();
 
     const model = override.model || this.config.model;
@@ -116,8 +124,13 @@ class AnthropicService {
 
     while (attempt < maxAttempts) {
       attempt += 1;
+      throwIfCancelled(signal);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
+      const unlink = linkCancel(signal, controller);
+      // For a stream the timeout is the longest wait with nothing arriving, not a
+      // limit on the whole reply: a long answer that keeps streaming is not cut
+      // off and paid for again.
+      const timeout = createIdleTimeout(controller, this.config.timeoutMs);
 
       try {
         const stream = this.client.messages.stream(
@@ -131,7 +144,11 @@ class AnthropicService {
           { signal: controller.signal }
         );
 
+        // Every event counts as progress, including thinking and tool use.
+        stream.on("streamEvent", () => timeout.touch());
+
         stream.on("text", (text) => {
+          timeout.touch();
           if (onToken) onToken(text);
         });
 
@@ -142,11 +159,11 @@ class AnthropicService {
         });
 
         const message = await stream.finalMessage();
+        timeout.clear();
         if (message.stop_reason === "max_tokens") {
           logger.warn("Anthropic response hit max_tokens and may be cut off", { model, maxTokens });
         }
         assertNotRefused(message);
-        clearTimeout(timer);
 
         const text = (message.content || [])
           .filter((block) => block.type === "text")
@@ -169,19 +186,23 @@ class AnthropicService {
         const sources = extractWebSources(message);
         return { text, usage, sources };
       } catch (error) {
-        clearTimeout(timer);
+        timeout.clear();
+        if (signal && signal.aborted) throw new RunCancelledError();
         logger.warn("Anthropic stream attempt failed", { attempt, message: error.message });
         if (error && error.noRetry) throw error; // a declined request fails the same way again
         const fatal = classifyProviderError("Anthropic", error, "ANTHROPIC_API_KEY");
         if (fatal) throw fatal; // a wrong key or empty account will not fix itself on retry
 
         if (attempt >= maxAttempts) {
-          throw new AppError("Anthropic streaming failed after retries.", 502, {
+          const reason = describeProviderFailure(error, { timedOut: timeout.timedOut, timeoutMs: this.config.timeoutMs });
+          throw new AppError(`Anthropic did not answer after ${attempt} ${attempt === 1 ? "try" : "tries"}: ${reason}.`, 502, {
             message: error.message
           });
         }
 
-        await sleep(350 * attempt);
+        await sleepUnlessCancelled(350 * attempt, signal);
+      } finally {
+        unlink();
       }
     }
 
@@ -207,10 +228,6 @@ function extractWebSources(message) {
     seen.add(s.url);
     return true;
   });
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 module.exports = { AnthropicService };

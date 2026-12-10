@@ -22,7 +22,6 @@ const config = {
     apiKey: process.env.OPENAI_API_KEY || "",
     model: process.env.OPENAI_MODEL || "gpt-4.1-mini",
     maxOutputTokens: parseNumber(process.env.OPENAI_MAX_OUTPUT_TOKENS, 1200),
-    temperature: parseNumber(process.env.OPENAI_TEMPERATURE, 0.2),
     // Only sent to reasoning models (see reasoningFor in openaiService.js). Set it empty to turn it off.
     reasoningEffort: process.env.OPENAI_REASONING_EFFORT === undefined
       ? "medium"

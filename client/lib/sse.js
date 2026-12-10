@@ -202,6 +202,10 @@ export function connectSSE(runId) {
   });
 
   source.addEventListener("run-complete", async (e) => {
+    // The server ends the stream right after this event. Close our side first:
+    // otherwise the browser reports the ended stream as an error while the run
+    // is being fetched below, and a finished run shows "failed or connection lost".
+    source.close();
     try {
       const data = JSON.parse(e.data);
       if (data.tokenUsage) {

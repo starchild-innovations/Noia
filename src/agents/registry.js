@@ -49,7 +49,9 @@ function addAgent(agentDef) {
 }
 
 function removeAgent(agentId) {
-  runtimeAgents = runtimeAgents.filter((a) => a.id !== agentId);
+  // Remove in place: AGENTS (the roster the API returns) is this same array.
+  const index = runtimeAgents.findIndex((a) => a.id === agentId);
+  if (index >= 0) runtimeAgents.splice(index, 1);
 }
 
 function reloadFromDisk(agentIds) {

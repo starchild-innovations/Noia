@@ -226,6 +226,24 @@ class FileStore {
     await this.writeText(path.join(agentDir, "memory.md"), memory || "# Memory\n");
   }
 
+  /**
+   * Removes an agent's folder: identity, system prompt, memory, model setting,
+   * session logs and snapshots. Runs it took part in keep their messages.
+   * Only a plain folder name directly inside agents/ is accepted, so a crafted
+   * name ("." or "..") can never point this at anything else.
+   */
+  async deleteAgent(agentId) {
+    const name = String(agentId || "");
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(name)) {
+      throw new AppError("Invalid agent ID.", 400);
+    }
+    const agentDir = path.resolve(this.agentsDir, name);
+    if (path.dirname(agentDir) !== path.resolve(this.agentsDir)) {
+      throw new AppError("Invalid agent ID.", 400);
+    }
+    await fs.rm(agentDir, { recursive: true, force: true });
+  }
+
   annotationsPath(runId) {
     return path.join(this.runsDir, `${runId}.annotations.json`);
   }

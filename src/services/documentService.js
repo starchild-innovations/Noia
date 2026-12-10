@@ -1,6 +1,6 @@
 const { randomUUID } = require("crypto");
 const fs = require("fs/promises");
-const pdfParse = require("pdf-parse");
+const { PDFParse } = require("pdf-parse");
 const { AppError } = require("../utils/errors");
 const { logger } = require("../utils/logger");
 
@@ -169,11 +169,19 @@ class DocumentService {
   }
 
   async _extractPdfText(buffer) {
+    // pdf-parse 2.x: a parser object per document, freed with destroy().
+    // It takes over the bytes it is given, so hand it a copy.
+    let parser = null;
     try {
-      const data = await pdfParse(buffer);
-      return (data.text || "").trim();
+      parser = new PDFParse({ data: new Uint8Array(buffer) });
+      const result = await parser.getText();
+      return ((result && result.text) || "").trim();
     } catch (err) {
       throw new AppError(`PDF extraction failed: ${err.message}`, 422);
+    } finally {
+      if (parser) {
+        try { await parser.destroy(); } catch { /* nothing left to free */ }
+      }
     }
   }
 

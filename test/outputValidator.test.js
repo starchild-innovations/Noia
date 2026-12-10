@@ -114,3 +114,40 @@ describe("ensureFinalReportStructure", () => {
     assert.ok(result.includes("Not provided."));
   });
 });
+
+describe("ensureFinalReportStructure accepts Markdown headings", () => {
+  const { FINAL_REQUIRED_SECTIONS } = require("../src/services/outputValidator");
+  const withHeadings = (decorate) => FINAL_REQUIRED_SECTIONS.map((h) => `${decorate(h)}\nBody for ${h}.`).join("\n\n");
+
+  it("a report with '## 1. Topic' headings is complete and returned unchanged", () => {
+    const report = withHeadings((h) => `## ${h}`);
+    assert.equal(ensureFinalReportStructure(report, "T"), report);
+  });
+
+  it("a report with '**1. Topic**' headings is complete and returned unchanged", () => {
+    const report = withHeadings((h) => `**${h}**`);
+    const result = ensureFinalReportStructure(report, "T");
+    assert.equal(result, report);
+    assert.ok(!result.includes("Not provided."));
+  });
+
+  it("other common forms count too: '### ', '#' with no space, '__bold__', leading spaces", () => {
+    for (const decorate of [(h) => `### ${h}`, (h) => `#${h}`, (h) => `__${h}__`, (h) => `  ${h}`, (h) => `## **${h}**`]) {
+      const report = withHeadings(decorate);
+      assert.equal(ensureFinalReportStructure(report, "T"), report.trim());
+    }
+  });
+
+  it("a section that is really missing is still added", () => {
+    const report = FINAL_REQUIRED_SECTIONS.filter((h) => !h.startsWith("7.")).map((h) => `## ${h}\nBody.`).join("\n\n");
+    const result = ensureFinalReportStructure(report, "T");
+    assert.ok(result.endsWith("7. Unresolved Disagreements\nNot provided."));
+    assert.equal((result.match(/Not provided\./g) || []).length, 1);
+  });
+
+  it("a heading only mentioned inside a sentence does not count", () => {
+    const report = "The report should have covered 1. Topic and 2. Executive Summary but did not.";
+    const result = ensureFinalReportStructure(report, "T");
+    assert.equal((result.match(/Not provided\./g) || []).length, 10);
+  });
+});

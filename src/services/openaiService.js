@@ -1,7 +1,8 @@
 const OpenAI = require("openai");
 const { logger } = require("../utils/logger");
 const { AppError } = require("../utils/errors");
-const { classifyProviderError } = require("./providerErrors");
+const { classifyProviderError, describeProviderFailure } = require("./providerErrors");
+const { RunCancelledError, throwIfCancelled, linkCancel, createIdleTimeout, sleepUnlessCancelled } = require("./cancellation");
 
 // OpenAI rejects the reasoning setting on models that do not reason
 // ("Unsupported parameter: 'reasoning.effort' is not supported with this model"),
@@ -27,12 +28,12 @@ class OpenAIService {
     }
   }
 
-  async generate({ systemPrompt, userPrompt, override = {}, tools }) {
+  // `signal` is the run's cancel signal: aborting it stops the request in flight.
+  async generate({ systemPrompt, userPrompt, override = {}, tools, signal }) {
     this.assertReady();
 
     const model = override.model || this.config.model;
     const maxOutputTokens = override.maxOutputTokens || this.config.maxOutputTokens;
-    const temperature = Number.isFinite(override.temperature) ? override.temperature : this.config.temperature;
     const reasoningEffort = override.reasoningEffort || this.config.reasoningEffort;
 
     let attempt = 0;
@@ -40,8 +41,10 @@ class OpenAIService {
 
     while (attempt < maxAttempts) {
       attempt += 1;
+      throwIfCancelled(signal);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
+      const unlink = linkCancel(signal, controller);
+      const timeout = createIdleTimeout(controller, this.config.timeoutMs);
 
       try {
         const response = await this.client.responses.create(
@@ -56,7 +59,7 @@ class OpenAIService {
           { signal: controller.signal }
         );
 
-        clearTimeout(timer);
+        timeout.clear();
 
         const usage = response.usage || null;
 
@@ -73,26 +76,30 @@ class OpenAIService {
 
         throw new Error("OpenAI response did not include output text.");
       } catch (error) {
-        clearTimeout(timer);
+        timeout.clear();
+        if (signal && signal.aborted) throw new RunCancelledError();
         logger.warn("OpenAI call attempt failed", { attempt, message: error.message });
         if (error && error.noRetry) throw error;
         const fatal = classifyProviderError("OpenAI", error, "OPENAI_API_KEY");
         if (fatal) throw fatal; // a wrong key or empty account will not fix itself on retry
 
         if (attempt >= maxAttempts) {
-          throw new AppError("OpenAI generation failed after retries.", 502, {
+          const reason = describeProviderFailure(error, { timedOut: timeout.timedOut, timeoutMs: this.config.timeoutMs });
+          throw new AppError(`OpenAI did not answer after ${attempt} ${attempt === 1 ? "try" : "tries"}: ${reason}.`, 502, {
             message: error.message
           });
         }
 
-        await sleep(350 * attempt);
+        await sleepUnlessCancelled(350 * attempt, signal);
+      } finally {
+        unlink();
       }
     }
 
     throw new AppError("OpenAI generation failed unexpectedly.", 502);
   }
 
-  async generateStream({ systemPrompt, userPrompt, override = {}, onToken, onToolEvent, tools }) {
+  async generateStream({ systemPrompt, userPrompt, override = {}, onToken, onToolEvent, tools, signal }) {
     this.assertReady();
 
     const model = override.model || this.config.model;
@@ -104,8 +111,13 @@ class OpenAIService {
 
     while (attempt < maxAttempts) {
       attempt += 1;
+      throwIfCancelled(signal);
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
+      const unlink = linkCancel(signal, controller);
+      // For a stream the timeout is the longest wait with nothing arriving, not a
+      // limit on the whole reply: a long answer that keeps streaming is not cut
+      // off and paid for again.
+      const timeout = createIdleTimeout(controller, this.config.timeoutMs);
 
       try {
         const stream = await this.client.responses.create(
@@ -126,6 +138,7 @@ class OpenAIService {
         let completedResponse = null;
 
         for await (const event of stream) {
+          timeout.touch(); // every event counts as progress
           if (event.type === "response.output_text.delta") {
             fullText += event.delta;
             if (onToken) onToken(event.delta);
@@ -139,7 +152,10 @@ class OpenAIService {
           }
         }
 
-        clearTimeout(timer);
+        timeout.clear();
+        // A fake or proxy stream may end quietly on abort instead of throwing.
+        if (signal && signal.aborted) throw new RunCancelledError();
+        if (timeout.timedOut) throw new Error("The stream stopped sending data.");
 
         if (!fullText.trim()) {
           throw new Error("OpenAI stream did not produce output text.");
@@ -148,19 +164,23 @@ class OpenAIService {
         const sources = extractWebSources(completedResponse);
         return { text: fullText.trim(), usage, sources };
       } catch (error) {
-        clearTimeout(timer);
+        timeout.clear();
+        if (signal && signal.aborted) throw new RunCancelledError();
         logger.warn("OpenAI stream attempt failed", { attempt, message: error.message });
         if (error && error.noRetry) throw error;
         const fatal = classifyProviderError("OpenAI", error, "OPENAI_API_KEY");
         if (fatal) throw fatal; // a wrong key or empty account will not fix itself on retry
 
         if (attempt >= maxAttempts) {
-          throw new AppError("OpenAI streaming failed after retries.", 502, {
+          const reason = describeProviderFailure(error, { timedOut: timeout.timedOut, timeoutMs: this.config.timeoutMs });
+          throw new AppError(`OpenAI did not answer after ${attempt} ${attempt === 1 ? "try" : "tries"}: ${reason}.`, 502, {
             message: error.message
           });
         }
 
-        await sleep(350 * attempt);
+        await sleepUnlessCancelled(350 * attempt, signal);
+      } finally {
+        unlink();
       }
     }
 
@@ -205,10 +225,6 @@ function extractOutputText(response) {
   }
 
   return parts.join("\n").trim();
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 module.exports = { OpenAIService, reasoningFor, supportsReasoningEffort };

@@ -1,7 +1,7 @@
 const { randomUUID } = require("crypto");
 const { logger } = require("../utils/logger");
 
-async function extractClaims(run, llmService, override = {}, onUsage = null) {
+async function extractClaims(run, llmService, override = {}, onUsage = null, isCancelled = null) {
   const claims = [];
 
   for (const round of run.roundMessages || []) {
@@ -9,6 +9,8 @@ async function extractClaims(run, llmService, override = {}, onUsage = null) {
 
     for (const msg of round.messages || []) {
       if (!msg.content || msg.error) continue;
+      // A cancelled run makes no further model calls.
+      if (isCancelled && isCancelled()) return claims;
 
       try {
         const result = await llmService.generate({

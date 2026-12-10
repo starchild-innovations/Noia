@@ -48,10 +48,35 @@ const orchestrator = new DiscussionOrchestrator({
   documentService
 });
 
+// Health check. It answers without an API key so Docker's HEALTHCHECK and
+// uptime monitors work when REQUIRE_AUTH=true; in that case it says only that
+// the server is up. The process details below are for setups with no login.
+router.get("/health", (_req, res) => {
+  const time = new Date().toISOString();
+  if (config.requireAuth) {
+    return res.json({ status: "ok", time });
+  }
+  const mem = process.memoryUsage();
+  const uptime = process.uptime();
+  res.json({
+    status: "ok",
+    time,
+    uptime: Math.floor(uptime),
+    activeRuns: getActiveRunIds().length,
+    storage: config.storageBackend,
+    memory: {
+      rss: Math.round(mem.rss / 1024 / 1024),
+      heapUsed: Math.round(mem.heapUsed / 1024 / 1024),
+      heapTotal: Math.round(mem.heapTotal / 1024 / 1024)
+    },
+    node: process.version
+  });
+});
+
 router.use(authMiddleware(store));
 
 function validatePathParam(value) {
-  if (!value || /[/\\]|\.\./.test(value)) {
+  if (!value || value === "." || /[/\\]|\.\./.test(value)) {
     throw new AppError("Invalid parameter.", 400);
   }
 }
@@ -76,24 +101,6 @@ function assertActiveRunOwner(runId, req) {
     throw new AppError(RUN_NOT_FOUND, 404);
   }
 }
-
-router.get("/health", (_req, res) => {
-  const mem = process.memoryUsage();
-  const uptime = process.uptime();
-  res.json({
-    status: "ok",
-    time: new Date().toISOString(),
-    uptime: Math.floor(uptime),
-    activeRuns: getActiveRunIds().length,
-    storage: config.storageBackend,
-    memory: {
-      rss: Math.round(mem.rss / 1024 / 1024),
-      heapUsed: Math.round(mem.heapUsed / 1024 / 1024),
-      heapTotal: Math.round(mem.heapTotal / 1024 / 1024)
-    },
-    node: process.version
-  });
-});
 
 router.post("/users", requireAdmin, async (req, res, next) => {
   try {
@@ -208,7 +215,8 @@ router.get("/usage", async (req, res, next) => {
     const recentRuns = [];
 
     for (const run of allRuns) {
-      if (!run.tokenUsage || run.status === "cancelled") continue;
+      // A cancelled run is billed for the calls it made before it stopped.
+      if (!run.tokenUsage) continue;
 
       const usage = run.tokenUsage;
       const model = run.model || "unknown";
@@ -273,10 +281,34 @@ router.get("/usage", async (req, res, next) => {
   }
 });
 
+// A run may only draw on documents its caller may read. A missing document and
+// someone else's get the same answer, so document IDs are not revealed.
+async function assertDocumentsUsable(settings, req) {
+  const ids = settings ? settings.documentIds : undefined;
+  if (ids === undefined || ids === null) return;
+  if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) {
+    throw new AppError("settings.documentIds must be a list of document IDs.", 400);
+  }
+  for (const docId of ids) {
+    validatePathParam(docId);
+    let doc;
+    try {
+      doc = await documentService.getDocument(docId);
+      assertDocOwner(doc, req);
+    } catch (error) {
+      if (error instanceof AppError && error.statusCode === 404) {
+        throw new AppError(`Document not found: ${docId}`, 404);
+      }
+      throw error;
+    }
+  }
+}
+
 router.post("/discussions", async (req, res, next) => {
   try {
     const valid = validateDiscussionRequest(req.body || {});
     const settings = req.body && req.body.settings ? req.body.settings : {};
+    await assertDocumentsUsable(settings, req);
 
     const run = await store.createRunRecord({
       topic: valid.topic,
@@ -457,6 +489,16 @@ router.post("/discussions/:runId/input", (req, res) => {
   res.json({ ok: true });
 });
 
+// Writing to an agent that does not exist used to create a half-made agent
+// folder, which then broke every run after the next start.
+async function assertAgentExists(agentId) {
+  try {
+    await store.loadAgent(agentId);
+  } catch {
+    throw new AppError("Agent not found.", 404);
+  }
+}
+
 router.get("/agents", async (_req, res, next) => {
   try {
     const ids = await store.listAgents();
@@ -493,6 +535,7 @@ router.get("/agents/:agentId/memory", async (req, res, next) => {
 router.put("/agents/:agentId/memory", requireAdminIfAuth, async (req, res, next) => {
   try {
     validatePathParam(req.params.agentId);
+    await assertAgentExists(req.params.agentId);
     const memory = typeof req.body.memory === "string" ? req.body.memory : "";
     await snapshotService.createSnapshot(req.params.agentId, { label: "pre-edit" });
     await store.writeAgentMemory(req.params.agentId, memory);
@@ -605,7 +648,13 @@ router.delete("/agents/:agentId", requireAdminIfAuth, async (req, res, next) => 
     if (builtInIds.includes(req.params.agentId)) {
       return res.status(400).json({ error: "Cannot delete built-in agents." });
     }
+    const known = (await store.listAgents()).includes(req.params.agentId);
+    if (!known && !getAgent(req.params.agentId)) {
+      throw new AppError("Agent not found.", 404);
+    }
     removeAgent(req.params.agentId);
+    // Remove its stored files too, or it comes back at the next start.
+    await store.deleteAgent(req.params.agentId);
     res.json({ ok: true });
   } catch (error) {
     next(error);
@@ -616,7 +665,8 @@ router.put("/agents/:agentId/config", requireAdminIfAuth, async (req, res, next)
   try {
     validatePathParam(req.params.agentId);
     const agentId = req.params.agentId;
-    const model = (req.body.model || "").trim();
+    await assertAgentExists(agentId);
+    const model = typeof req.body.model === "string" ? req.body.model.trim() : "";
     const agentConfig = model ? { model } : {};
     await store.saveAgentConfig(agentId, agentConfig);
     res.json({ ok: true, config: agentConfig });
@@ -628,6 +678,7 @@ router.put("/agents/:agentId/config", requireAdminIfAuth, async (req, res, next)
 router.post("/agents/:agentId/snapshot", requireAdminIfAuth, async (req, res, next) => {
   try {
     validatePathParam(req.params.agentId);
+    await assertAgentExists(req.params.agentId);
     const label = req.body && typeof req.body.label === "string" ? req.body.label.trim() : undefined;
     const snapshot = await snapshotService.createSnapshot(req.params.agentId, { label });
     res.status(201).json({ snapshot: { id: snapshot.id, label: snapshot.label, createdAt: snapshot.createdAt } });
@@ -710,6 +761,7 @@ router.post("/runs/:runId/branch", async (req, res, next) => {
     await store.saveRun(newRun);
 
     const branchSettings = req.body.settings || sourceRun.settings || {};
+    await assertDocumentsUsable(branchSettings, req);
 
     startRun(newRun.id, orchestrator, {
       topic: sourceRun.topic,
@@ -935,6 +987,10 @@ router.delete("/documents/:docId", async (req, res, next) => {
   } catch (error) {
     next(error);
   }
+});
+
+router.use((req, res) => {
+  res.status(404).json({ error: "No such API endpoint.", requestId: req.id });
 });
 
 async function initializeStore() {

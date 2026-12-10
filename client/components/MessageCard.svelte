@@ -1,5 +1,5 @@
 <script>
-  import { marked } from "marked";
+  import { renderMarkdown } from "../lib/markdown.mjs";
   import { agentCssClass, escapeHtml } from "../lib/utils.js";
   import { api } from "../lib/api.js";
   import { addToast } from "../lib/toastManager.js";
@@ -22,11 +22,11 @@
     if (isStreaming) {
       clearTimeout(renderTimer);
       renderTimer = setTimeout(() => {
-        displayedHtml = marked.parse(message.content || "");
+        displayedHtml = renderMarkdown(message.content || "");
       }, 80);
     } else {
       clearTimeout(renderTimer);
-      displayedHtml = marked.parse(message.content || "");
+      displayedHtml = renderMarkdown(message.content || "");
     }
   }
 

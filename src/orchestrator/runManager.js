@@ -10,6 +10,8 @@ function startRun(runId, orchestrator, params) {
   emitter.on("error", (err) => logger.warn("Run emitter error", { runId, message: err && err.message }));
   let cancelled = false;
   const checkCancelled = () => cancelled;
+  // Cancelling also aborts the model request that is in flight.
+  const abortController = new AbortController();
 
   // Interactive input channel
   let inputResolver = null;
@@ -28,14 +30,15 @@ function startRun(runId, orchestrator, params) {
   emitter.on("run-error", remember("error"));
 
   const promise = orchestrator
-    .runDiscussion({ ...params, emitter, checkCancelled, waitForInput })
+    .runDiscussion({ ...params, emitter, checkCancelled, waitForInput, signal: abortController.signal })
     .catch((error) => {
       logger.error("Run failed", { runId, message: error.message });
       // Report once: the orchestrator has usually reported it already.
       if (!error.reportedToEmitter) emitter.emit("run-error", { message: error.message });
     })
     .finally(() => {
-      setTimeout(() => activeRuns.delete(runId), 30000);
+      // unref: this tidy-up timer should not keep a finished process alive.
+      setTimeout(() => activeRuns.delete(runId), 30000).unref();
     });
 
   activeRuns.set(runId, {
@@ -46,6 +49,7 @@ function startRun(runId, orchestrator, params) {
     pausedAfterRound: null,
     cancel() {
       cancelled = true;
+      abortController.abort();
       provideInput("");
     },
     provideInput

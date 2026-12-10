@@ -167,3 +167,45 @@ describe("FileStore", () => {
     assert.deepEqual(result, { key: "value" });
   });
 });
+
+describe("FileStore.deleteAgent", () => {
+  const fsp = require("node:fs/promises");
+  const osMod = require("node:os");
+  const pathMod = require("node:path");
+  const { FileStore } = require("../src/storage/fileStore");
+  let dir;
+  let fileStore;
+
+  beforeEach(async () => {
+    dir = await fsp.mkdtemp(pathMod.join(osMod.tmpdir(), "noia-delagent-"));
+    await fsp.mkdir(pathMod.join(dir, "agents"), { recursive: true });
+    fileStore = new FileStore(dir);
+  });
+
+  afterEach(async () => {
+    await fsp.rm(dir, { recursive: true, force: true });
+  });
+
+  it("removes the agent's folder with everything in it", async () => {
+    await fileStore.createAgent("custom-one", { identity: "# One\n", system: "You are one.\n", memory: "# Memory\n" });
+    await fileStore.saveAgentConfig("custom-one", { model: "gpt-4.1" });
+    await fileStore.appendAgentSessionEntry("custom-one", "run-1", { round: 1 });
+    await fileStore.createAgent("custom-two", { identity: "# Two\n", system: "You are two.\n" });
+
+    await fileStore.deleteAgent("custom-one");
+    assert.deepEqual(await fileStore.listAgents(), ["custom-two"]);
+  });
+
+  it("refuses names that are not a plain folder inside agents/", async () => {
+    await fileStore.createAgent("keep-me", { identity: "# Keep\n", system: "Keep.\n" });
+    for (const bad of [".", "..", "", "a/b", "..\\x", "keep-me/..", ".hidden"]) {
+      await assert.rejects(() => fileStore.deleteAgent(bad), (err) => err.statusCode === 400, `accepted ${JSON.stringify(bad)}`);
+    }
+    assert.deepEqual(await fileStore.listAgents(), ["keep-me"]);
+    await fsp.access(pathMod.join(dir, "agents", "keep-me", "identity.md"));
+  });
+
+  it("deleting an agent that is not there is not an error", async () => {
+    await fileStore.deleteAgent("never-existed");
+  });
+});

@@ -37,4 +37,35 @@ function classifyProviderError(provider, error, keyVar) {
   return err;
 }
 
-module.exports = { classifyProviderError };
+/**
+ * A short, plain reason for a failure that was retried and still failed, so the
+ * run's error says what actually happened (rate limit, overload, a dropped
+ * connection, no data within the timeout) instead of only "failed after retries".
+ */
+function describeProviderFailure(error, { timedOut = false, timeoutMs = 0 } = {}) {
+  if (timedOut) {
+    const seconds = Math.round(timeoutMs / 1000);
+    return `no data arrived for ${seconds} second${seconds === 1 ? "" : "s"} (timeout)`;
+  }
+  if (!error) return "unknown error";
+  const status = error.status || error.statusCode || 0;
+  const raw = String(
+    (error.error && error.error.error && error.error.error.message) ||
+    (error.error && error.error.message) ||
+    error.message ||
+    ""
+  ).replace(/\s+/g, " ").trim().slice(0, 200).replace(/[.\s]+$/, "");
+
+  let label = "";
+  if (status === 429) label = "rate limited (429)";
+  else if (status === 529 || /overloaded/i.test(raw)) label = `the provider is overloaded (${status || 529})`;
+  else if (status >= 500) label = `provider error (${status})`;
+  else if (/terminated|socket hang up|ECONNRESET|premature close|other side closed|aborted/i.test(raw) || error.code === "ECONNRESET") {
+    label = "the connection dropped before the reply finished";
+  }
+
+  if (label && raw && !label.includes(raw)) return `${label}: ${raw}`;
+  return label || raw || "unknown error";
+}
+
+module.exports = { classifyProviderError, describeProviderFailure };

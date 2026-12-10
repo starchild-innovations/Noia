@@ -247,6 +247,17 @@ class SqliteStore {
     `).run(agentId, identity || `# ${agentId}\n`, system || "You are a custom agent.\n", memory || "# Memory\n", new Date().toISOString());
   }
 
+  /** Removes an agent with its session logs, snapshots and memory index. */
+  async deleteAgent(agentId) {
+    const remove = this.db.transaction((id) => {
+      this.db.prepare("DELETE FROM agents WHERE id = ?").run(id);
+      this.db.prepare("DELETE FROM agent_sessions WHERE agent_id = ?").run(id);
+      this.db.prepare("DELETE FROM snapshots WHERE agent_id = ?").run(id);
+      this.db.prepare("DELETE FROM memory_embeddings WHERE agent_id = ?").run(id);
+    });
+    remove(agentId);
+  }
+
   // ── Annotations ──
 
   annotationsPath() { return ""; }

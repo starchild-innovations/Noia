@@ -78,8 +78,11 @@ function ensureFinalReportStructure(text, topic) {
   const source = (text || "").trim();
   const existing = source ? source.split(/\r?\n/).join("\n") : "";
 
+  // A heading counts when it starts a line, plain ("1. Topic") or written as a
+  // Markdown heading or in bold ("## 1. Topic", "**1. Topic**"), as models often do.
   const missing = FINAL_REQUIRED_SECTIONS.filter((section) => {
-    return !new RegExp(`^${section.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "im").test(existing);
+    const heading = section.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return !new RegExp(`^[ \\t]*(?:#{1,6}[ \\t]*)?(?:\\*\\*|__)?[ \\t]*${heading}`, "im").test(existing);
   });
 
   if (!existing) {

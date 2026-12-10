@@ -18,6 +18,10 @@ export const PRICING = {
   "claude-fable-5-2": { input: 8.00, output: 40.00 },
   "claude-fable-5-1": { input: 10.00, output: 50.00 },
   "claude-fable-5": { input: 10.00, output: 50.00 },
+  // Mythos: the same models and prices as Fable, for verified organizations.
+  "claude-mythos-5-2": { input: 8.00, output: 40.00 },
+  "claude-mythos-5-1": { input: 10.00, output: 50.00 },
+  "claude-mythos-5": { input: 10.00, output: 50.00 },
   "claude-opus-5": { input: 5.00, output: 25.00 },
   "claude-opus-4-8": { input: 5.00, output: 25.00 },
   "claude-opus-4-7": { input: 5.00, output: 25.00 },
@@ -48,7 +52,18 @@ export function clientCalculateCost(model, usage) {
 }
 
 export function formatCost(cost) {
-  if (!cost || cost === 0) return "";
+  if (typeof cost !== "number" || !Number.isFinite(cost) || cost === 0) return "";
   if (cost < 0.01) return `~$${cost.toFixed(4)}`;
   return `~$${cost.toFixed(2)}`;
+}
+
+// The cost line in the comparison view. The server sends { totalCost, ... };
+// a run that used no tokens (it failed before any model call) costs nothing and
+// says so; tokens with no price on record (an unlisted model) show "N/A".
+export function compareCostLabel(cost, usage) {
+  if (cost == null) return "N/A";
+  const total = typeof cost === "number" ? cost : cost.totalCost;
+  if (typeof total !== "number" || !Number.isFinite(total)) return "N/A";
+  if (total === 0) return usage && usage.total_tokens > 0 ? "N/A" : "$0.00";
+  return formatCost(total);
 }

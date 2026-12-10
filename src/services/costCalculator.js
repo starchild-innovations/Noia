@@ -20,6 +20,10 @@ const PRICING = {
   "claude-fable-5-2": { input: 8.00, output: 40.00 },
   "claude-fable-5-1": { input: 10.00, output: 50.00 },
   "claude-fable-5": { input: 10.00, output: 50.00 },
+  // Mythos: the same models and prices as Fable, for verified organizations.
+  "claude-mythos-5-2": { input: 8.00, output: 40.00 },
+  "claude-mythos-5-1": { input: 10.00, output: 50.00 },
+  "claude-mythos-5": { input: 10.00, output: 50.00 },
   "claude-opus-5": { input: 5.00, output: 25.00 },
   "claude-opus-4-8": { input: 5.00, output: 25.00 },
   "claude-opus-4-7": { input: 5.00, output: 25.00 },

@@ -14,28 +14,29 @@ const { toAppError } = require("./src/utils/errors");
 const { shutdownAll } = require("./src/orchestrator/runManager");
 const { requestIdMiddleware } = require("./src/middleware/requestId");
 
-// Backstop: log a stray rejected promise instead of letting Node end the process.
-process.on("unhandledRejection", (reason) => {
-  logger.error("Unhandled promise rejection", { message: reason && reason.message ? reason.message : String(reason) });
-});
+// The stricter limit is for starting paid work: a new discussion, or a branch
+// of one. Cancelling, answering a pause, reading and streaming do not count.
+function countsAsDiscussionStart(req) {
+  if (req.method !== "POST") return false;
+  const urlPath = String(req.path || "").replace(/\/+$/, "");
+  return urlPath === "/api/discussions" || /^\/api\/runs\/[^/]+\/branch$/.test(urlPath);
+}
 
-async function start() {
-  const provider = (config.llmProvider || "openai").toLowerCase();
-  if (provider === "anthropic" && !config.anthropic.apiKey) {
-    logger.error("ANTHROPIC_API_KEY is not set. Add it to your .env file and restart.");
-    process.exit(1);
-  } else if (provider !== "anthropic" && !config.openai.apiKey) {
-    logger.error("OPENAI_API_KEY is not set. Add it to your .env file and restart.");
-    process.exit(1);
+// One plain line for the usual start-up failures, instead of a stack trace.
+function describeListenError(error, { host, port }) {
+  if (error && error.code === "EADDRINUSE") {
+    return `Port ${port} is already in use on ${host}. Stop the other program, or set PORT in .env to a free port, then start Noia again.`;
   }
-
-  await ensureBootstrap();
-
-  const recovered = await apiRouter.initializeStore();
-  if (recovered.length > 0) {
-    logger.info(`Recovered ${recovered.length} interrupted run(s)`, { runIds: recovered });
+  if (error && error.code === "EACCES") {
+    return `Noia is not allowed to listen on port ${port}. Set PORT in .env to a port above 1024.`;
   }
+  if (error && error.code === "EADDRNOTAVAIL") {
+    return `The address ${host} (HOST) is not available on this computer. Use 127.0.0.1, or this computer's own network address.`;
+  }
+  return `The server could not start listening on ${host}:${port}: ${error && error.message ? error.message : String(error)}`;
+}
 
+function createApp() {
   const app = express();
 
   // ── Request ID ──
@@ -49,12 +50,12 @@ async function start() {
 
   // ── Security headers ──
   app.use(helmet({
-    // Production uses Helmet's default CSP, minus upgrade-insecure-requests unless
+    // Helmet's default Content-Security-Policy, in every mode: scripts and images
+    // only from Noia itself, no inline script. It backs up the cleaning of model
+    // output in the page. upgrade-insecure-requests is left out unless
     // FORCE_HTTPS=true: over plain HTTP from another device it would rewrite every
     // script and style request to https and leave a blank page.
-    contentSecurityPolicy: config.nodeEnv === "production"
-      ? { directives: { upgradeInsecureRequests: config.forceHttps ? [] : null } }
-      : false,
+    contentSecurityPolicy: { directives: { upgradeInsecureRequests: config.forceHttps ? [] : null } },
     crossOriginEmbedderPolicy: false
   }));
 
@@ -78,16 +79,16 @@ async function start() {
   });
   app.use("/api", apiLimiter);
 
-  // Stricter limit for discussion creation (expensive LLM calls)
+  // Stricter limit for starting discussions (expensive LLM calls)
   const discussionLimiter = rateLimit({
     windowMs: 60 * 1000,
     max: 10,
     standardHeaders: true,
     legacyHeaders: false,
-    message: { error: "Too many discussions created. Please wait." },
-    skip: (req) => req.path.endsWith("/stream")
+    message: { error: "Too many discussions started. Please wait a minute." },
+    skip: (req) => !countsAsDiscussionStart(req)
   });
-  app.use("/api/discussions", discussionLimiter);
+  app.use(discussionLimiter);
 
   // ── Request logging ──
   morgan.token("req-id", (req) => req.id || "-");
@@ -114,18 +115,50 @@ async function start() {
 
   app.use((error, req, res, _next) => {
     const appError = toAppError(error);
-    logger.error(appError.message, { requestId: req.id, ...(appError.details || {}) });
+    const status = appError.statusCode || 500;
+    const logDetails = { requestId: req.id, ...(appError.details || {}) };
+    if (status >= 500) logger.error(appError.message, logDetails);
+    else logger.warn(appError.message, logDetails);
 
     const body = {
       error: appError.message,
       requestId: req.id
     };
     if (config.nodeEnv !== "production") body.details = appError.details || null;
-    res.status(appError.statusCode || 500).json(body);
+    res.status(status).json(body);
   });
+
+  return app;
+}
+
+async function start() {
+  const provider = (config.llmProvider || "openai").toLowerCase();
+  if (provider === "anthropic" && !config.anthropic.apiKey) {
+    logger.error("ANTHROPIC_API_KEY is not set. Add it to your .env file and restart.");
+    process.exit(1);
+  } else if (provider !== "anthropic" && !config.openai.apiKey) {
+    logger.error("OPENAI_API_KEY is not set. Add it to your .env file and restart.");
+    process.exit(1);
+  }
+
+  await ensureBootstrap();
+
+  const recovered = await apiRouter.initializeStore();
+  if (recovered.length > 0) {
+    logger.info(`Recovered ${recovered.length} interrupted run(s)`, { runIds: recovered });
+  }
+
+  const app = createApp();
 
   const server = app.listen(config.port, config.host, () => {
     logger.info(`NOIA - Scientific Agent Lab running on http://${config.host === "0.0.0.0" ? "localhost" : config.host}:${config.port} [${config.nodeEnv}]`);
+  });
+
+  // A busy port (or a bad HOST) arrives here, not as a rejected promise.
+  server.on("error", (error) => {
+    logger.error(describeListenError(error, { host: config.host, port: config.port }));
+    try { apiRouter.shutdownStore(); } catch { /* best effort */ }
+    process.exit(1);
   });
 
   function gracefulShutdown(signal) {
@@ -146,7 +179,16 @@ async function start() {
   process.on("SIGINT", () => gracefulShutdown("SIGINT"));
 }
 
-start().catch((error) => {
-  logger.error("Server startup failed", { message: error.message });
-  process.exit(1);
-});
+if (require.main === module) {
+  // Backstop: log a stray rejected promise instead of letting Node end the process.
+  process.on("unhandledRejection", (reason) => {
+    logger.error("Unhandled promise rejection", { message: reason && reason.message ? reason.message : String(reason) });
+  });
+
+  start().catch((error) => {
+    logger.error("Server startup failed", { message: error.message });
+    process.exit(1);
+  });
+}
+
+module.exports = { createApp, countsAsDiscussionStart, describeListenError };

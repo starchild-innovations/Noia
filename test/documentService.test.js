@@ -206,3 +206,52 @@ describe("DocumentService with SqliteStore", () => {
     assert.equal(docs.length, 1);
   });
 });
+
+describe("DocumentService PDF text", () => {
+  const { makePdf } = require("./helpers/makePdf");
+
+  beforeEach(async () => {
+    await setup();
+  });
+
+  afterEach(async () => {
+    await cleanup();
+  });
+
+  it("ingestUpload extracts the text of a PDF", async () => {
+    const buffer = makePdf("Perovskite stability notes");
+    const result = await documentService.ingestUpload({ buffer, mimetype: "application/pdf", originalname: "notes.pdf" });
+    assert.ok(result.textLength > 0);
+    const doc = await documentService.getDocument(result.id);
+    assert.match(doc.extractedText, /Perovskite stability notes/);
+    // The caller's bytes are left as they were.
+    assert.equal(buffer.subarray(0, 8).toString("latin1"), "%PDF-1.4");
+  });
+
+  it("a PDF named only by its file extension is read too", async () => {
+    const result = await documentService.ingestUpload({ buffer: makePdf("By extension"), mimetype: "application/octet-stream", originalname: "paper.pdf" });
+    const doc = await documentService.getDocument(result.id);
+    assert.match(doc.extractedText, /By extension/);
+  });
+
+  it("a file that is not a PDF fails with a 422 and a reason", async () => {
+    await assert.rejects(
+      () => documentService.ingestUpload({ buffer: Buffer.from("not a pdf at all"), mimetype: "application/pdf", originalname: "bad.pdf" }),
+      (err) => err.statusCode === 422 && /^PDF extraction failed: /.test(err.message) && !/is not a function/.test(err.message)
+    );
+  });
+
+  it("ingestArxiv reads the PDF it downloads", async (t) => {
+    const pdf = makePdf("An arXiv paper about tandem cells");
+    const requested = [];
+    t.mock.method(globalThis, "fetch", async (url) => {
+      requested.push(String(url));
+      return new Response(pdf, { status: 200, headers: { "content-type": "application/pdf" } });
+    });
+    const result = await documentService.ingestArxiv("arXiv:2401.00001");
+    assert.deepEqual(requested, ["https://arxiv.org/pdf/2401.00001.pdf"]);
+    assert.equal(result.source, "arxiv");
+    const doc = await documentService.getDocument(result.id);
+    assert.match(doc.extractedText, /An arXiv paper about tandem cells/);
+  });
+});
