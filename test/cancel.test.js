@@ -33,6 +33,7 @@ class Store {
   async saveExport() {}
   async readAgentMemory() { return "# Memory"; }
   async writeAgentMemory(agentId, content) { this.memoryWrites.push({ agentId, content }); }
+  async updateAgentMemory(agentId, change) { this.memoryWrites.push({ agentId, content: change("# Memory") }); return true; }
   async listAgents() { return []; }
 }
 

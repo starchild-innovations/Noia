@@ -12,7 +12,8 @@ const { startRun, cancelRun, resumeRun, getPausedState, getRunEmitter, getRunFin
 const { buildMarkdownExport, buildHtmlExport } = require("../services/exportBuilder");
 const { ResearchService } = require("../services/researchService");
 const { calculateCost, estimateRunCost, formatCost } = require("../services/costCalculator");
-const { EmbeddingService, chunkMemory, truncateEmbedding } = require("../services/embeddingService");
+const { EmbeddingService } = require("../services/embeddingService");
+const { indexAgentMemory } = require("../services/memoryIndex");
 const { SnapshotService } = require("../services/snapshotService");
 const { MemoryPruner } = require("../services/memoryPruner");
 const { authMiddleware, requireAdmin, requireAdminIfAuth, invalidateUserCache } = require("../middleware/auth");
@@ -539,6 +540,9 @@ router.put("/agents/:agentId/memory", requireAdminIfAuth, async (req, res, next)
     const memory = typeof req.body.memory === "string" ? req.body.memory : "";
     await snapshotService.createSnapshot(req.params.agentId, { label: "pre-edit" });
     await store.writeAgentMemory(req.params.agentId, memory);
+    // The edit is saved. Index it for recall without making the user wait; until
+    // that is done (or if it fails) runs use the whole memory.
+    indexAgentMemory({ store, embeddingService, agentId: req.params.agentId });
     res.json({ ok: true });
   } catch (error) {
     next(error);
@@ -564,19 +568,11 @@ router.post("/agents/:agentId/reindex-memory", requireAdminIfAuth, async (req, r
     if (!embeddingService.isAvailable()) {
       throw new AppError("Embedding service not available (no OpenAI API key).", 400);
     }
-    const memory = await store.readAgentMemory(req.params.agentId);
-    const chunks = chunkMemory(memory);
-    if (chunks.length === 0) {
-      return res.json({ ok: true, chunks: 0 });
+    const result = await indexAgentMemory({ store, embeddingService, agentId: req.params.agentId });
+    if (!result.indexed) {
+      throw new AppError(`The memory could not be indexed: ${result.reason}. Runs use the whole memory until it is.`, 502);
     }
-    const embeddings = await embeddingService.embedBatch(chunks);
-    await store.saveMemoryEmbeddings(req.params.agentId, {
-      agentId: req.params.agentId,
-      model: embeddingService.model,
-      updatedAt: new Date().toISOString(),
-      chunks: chunks.map((text, i) => ({ text, embedding: truncateEmbedding(embeddings[i]) }))
-    });
-    res.json({ ok: true, chunks: chunks.length });
+    res.json({ ok: true, chunks: result.chunks });
   } catch (error) {
     next(error);
   }
@@ -702,6 +698,7 @@ router.post("/agents/:agentId/restore/:snapshotId", requireAdminIfAuth, async (r
     validatePathParam(req.params.agentId);
     validatePathParam(req.params.snapshotId);
     const restored = await snapshotService.restoreSnapshot(req.params.agentId, req.params.snapshotId);
+    indexAgentMemory({ store, embeddingService, agentId: req.params.agentId });
     res.json({ ok: true, restoredFrom: restored.id });
   } catch (error) {
     next(error);

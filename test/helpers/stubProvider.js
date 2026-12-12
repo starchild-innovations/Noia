@@ -4,7 +4,10 @@
 //   const stub = await startStubProvider();
 //   process.env.OPENAI_BASE_URL = stub.baseUrl;   // before the app is loaded
 //   stub.hold("final");                           // final-report calls never answer
-//   stub.calls                                    // [{ kind, stream, aborted }]
+//   stub.calls                                    // [{ kind, stream, aborted, instructions, input }]
+//   stub.fail("memory"); stub.fail("embeddings")  // these calls answer 400
+//   stub.cite([{ title, url }])                   // agent replies cite these pages
+//   stub.embedded                                 // every text sent for embedding
 //   await stub.close();
 const http = require("node:http");
 
@@ -49,6 +52,9 @@ function textFor(kind) {
 function startStubProvider() {
   const calls = [];
   const held = new Set();
+  const failing = new Set();
+  const embedded = [];
+  let citations = [];
   const waiters = [];
   const open = new Set();
 
@@ -61,6 +67,11 @@ function startStubProvider() {
 
       if (req.url.startsWith("/v1/embeddings")) {
         const n = Array.isArray(body.input) ? body.input.length : 1;
+        embedded.push(...[].concat(body.input));
+        if (failing.has("embeddings")) {
+          res.writeHead(400, { "content-type": "application/json" });
+          return res.end(JSON.stringify({ error: { message: "stub refuses embeddings", type: "invalid_request_error" } }));
+        }
         res.writeHead(200, { "content-type": "application/json" });
         return res.end(JSON.stringify({
           object: "list",
@@ -76,7 +87,7 @@ function startStubProvider() {
       }
 
       const kind = kindOf(body.instructions, body.input);
-      const call = { kind, stream: Boolean(body.stream), aborted: false };
+      const call = { kind, stream: Boolean(body.stream), aborted: false, instructions: body.instructions, input: body.input };
       calls.push(call);
       // The client hanging up before the reply is finished is an aborted call.
       res.on("close", () => { if (!res.writableFinished) call.aborted = true; });
@@ -85,6 +96,11 @@ function startStubProvider() {
       }
 
       if (held.has(kind)) return; // never answer: the request stays open
+      if (failing.has(kind)) {
+        res.writeHead(400, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ error: { message: "stub refuses this call", type: "invalid_request_error" } }));
+      }
+      const annotations = kind === "agent" ? citations.map((c) => ({ type: "url_citation", start_index: 0, end_index: 1, ...c })) : [];
 
       const text = textFor(kind);
       const usage = { input_tokens: 100, output_tokens: 50, total_tokens: 150 };
@@ -93,7 +109,7 @@ function startStubProvider() {
         object: "response",
         model: body.model,
         status: "completed",
-        output: [{ type: "message", id: "msg_stub", role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations: [] }] }],
+        output: [{ type: "message", id: "msg_stub", role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations }] }],
         usage
       };
 
@@ -121,10 +137,13 @@ function startStubProvider() {
       resolve({
         baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
         calls,
+        embedded,
+        fail(kind) { failing.add(kind); },
+        cite(list) { citations = list; },
         /** Calls of this kind are accepted but never answered. */
         hold(kind) { held.add(kind); },
         release() { held.clear(); },
-        reset() { calls.length = 0; held.clear(); },
+        reset() { calls.length = 0; embedded.length = 0; citations = []; held.clear(); failing.clear(); },
         /** Resolves when the next call of this kind arrives. */
         waitFor(kind) { return new Promise((res) => waiters.push({ kind, resolve: res })); },
         close() {

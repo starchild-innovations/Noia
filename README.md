@@ -56,6 +56,7 @@ src/
     anthropicService.js            Anthropic Claude integration
     llmFactory.js                  LLM provider factory
     embeddingService.js            Vector embeddings & similarity search
+    memoryIndex.js                 Recall index for agent memory
     researchService.js             Tavily web search integration
     documentService.js             PDF/text document ingestion
     snapshotService.js             Agent state snapshots & rollback
@@ -85,9 +86,9 @@ client/                            Svelte 5 frontend (20 components)
 - **Multi-agent debate** - Parallel agent execution across structured rounds (initial positions, cross-critique, convergence)
 - **Streaming output** - Real-time progress over Server-Sent Events (SSE)
 - **Dual LLM provider** - OpenAI + Anthropic with per-agent model overrides
-- **Web research** - background research from Tavily (when `TAVILY_API_KEY` is set) and optional agent web search through your provider, with source tracking
+- **Web research** - background research from Tavily (when `TAVILY_API_KEY` is set) and optional agent web search through your provider. The pages they bring in are saved with the run and listed in its exports.
 - **Document ingestion** - PDF and text file upload, arXiv paper import (through the API; there is no screen for it yet). A run uses the documents listed in its `settings.documentIds`.
-- **Agent memory** - Persistent memory with vector-indexed recall, auto-pruning, and snapshots
+- **Agent memory** - Each run adds a few lines to what an agent already remembers. With an OpenAI key, an agent is given the five passages most related to the topic; without one, or while an edit is still being indexed, it gets its whole memory. When a memory grows past 30 sections, the older ones are summarized, after a snapshot is saved.
 - **Interactive mode** - Pause between rounds for user guidance
 - **Run management** - Branch from any round, compare runs side-by-side
 - **Evaluation** - Claim extraction, argument graph visualization, consensus metrics
@@ -149,7 +150,8 @@ Default is 4 rounds (configurable 2-8):
 | POST | `/api/runs/:runId/evaluate` | Evaluate discussion |
 | GET | `/api/agents` | List agents |
 | GET/PUT | `/api/agents/:id/memory` | Agent memory |
-| POST/GET | `/api/agents/:id/snapshot(s)` | Memory snapshots |
+| POST/GET | `/api/agents/:id/snapshot(s)` | Memory snapshots. One is also saved before each memory edit, prune and restore; the newest 50 are kept. |
+| POST | `/api/agents/:id/restore/:snapshotId` | Put an agent back to a snapshot |
 | POST | `/api/agents/:id/prune-memory` | Prune old memory |
 | POST | `/api/agents` | Create custom agent |
 | GET/PUT | `/api/agents/:id/config` | Agent files and model override |

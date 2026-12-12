@@ -99,7 +99,7 @@ class SnapshotService {
       }
     } else {
       // FileStore: overwrite agent files
-      await this.store.writeText(this.store.agentPath(agentId, "memory.md"), snapshot.memory || "");
+      await this.store.writeAgentMemory(agentId, snapshot.memory || "");
       await this.store.writeText(this.store.agentPath(agentId, "identity.md"), snapshot.identity || "");
       await this.store.writeText(this.store.agentPath(agentId, "system.md"), snapshot.system || "");
       await this.store.writeJson(this.store.agentPath(agentId, "config.json"), snapshot.config || {});

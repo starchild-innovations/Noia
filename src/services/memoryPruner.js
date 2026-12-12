@@ -1,5 +1,6 @@
 const { logger } = require("../utils/logger");
 const { analyzeMemory } = require("./memoryAnalyzer");
+const { indexAgentMemory } = require("./memoryIndex");
 
 class MemoryPruner {
   constructor({ store, llmService, snapshotService, embeddingService }) {
@@ -37,7 +38,9 @@ class MemoryPruner {
       try {
         await this.snapshotService.createSnapshot(agentId, { label: "pre-prune" });
       } catch (snapErr) {
+        // The summary drops detail for good, so do not go on without the copy.
         logger.warn("Failed to snapshot before prune", { agentId, error: snapErr.message });
+        return { pruned: false, reason: "could not save a snapshot first", error: snapErr.message };
       }
     }
 
@@ -85,26 +88,20 @@ class MemoryPruner {
     }
     const newMemory = parts.join("\n\n") + "\n";
 
-    await this.store.writeAgentMemory(agentId, newMemory);
-
-    // Re-index embeddings
-    if (this.embeddingService && this.embeddingService.isAvailable()) {
-      try {
-        const { chunkMemory, truncateEmbedding } = require("./embeddingService");
-        const chunks = chunkMemory(newMemory);
-        if (chunks.length > 0) {
-          const embeddings = await this.embeddingService.embedBatch(chunks);
-          await this.store.saveMemoryEmbeddings(agentId, {
-            agentId,
-            model: this.embeddingService.model,
-            updatedAt: new Date().toISOString(),
-            chunks: chunks.map((text, i) => ({ text, embedding: truncateEmbedding(embeddings[i]) }))
-          });
-        }
-      } catch (embErr) {
-        logger.warn("Failed to re-index embeddings after prune", { agentId, error: embErr.message });
-      }
+    // Summarizing took a while. Keep anything added since; if the text was
+    // edited instead, leave it alone rather than overwrite the edit.
+    const written = await this.store.updateAgentMemory(agentId, (current) => {
+      if (current === memory) return newMemory;
+      const before = memory.trimEnd();
+      if (!current.startsWith(`${before}\n`)) return null;
+      const added = current.slice(before.length).trim();
+      return added ? `${newMemory.trimEnd()}\n\n${added}\n` : newMemory;
+    });
+    if (!written) {
+      return { pruned: false, reason: "memory was edited while it was being summarized", sectionCount: sections.length };
     }
+
+    await indexAgentMemory({ store: this.store, embeddingService: this.embeddingService, agentId });
 
     return {
       pruned: true,

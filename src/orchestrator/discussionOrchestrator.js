@@ -16,6 +16,8 @@ const {
 const { createLLMServiceForProvider } = require("../services/llmFactory");
 const { sleepUnlessCancelled } = require("../services/cancellation");
 const { setPaused } = require("./runManager");
+const { indexAgentMemory, recallMemory } = require("../services/memoryIndex");
+const { cleanSources, mergeSources } = require("../utils/sources");
 
 // Hands the run's cancel signal to every model call a service makes, so a
 // cancelled run stops the request in flight instead of waiting for it.
@@ -99,19 +101,17 @@ class DiscussionOrchestrator {
 
       const agentConfigs = await this.loadAllAgentConfigs();
 
-      // Vector memory: replace full memory with relevant chunks if embeddings available
+      // Vector memory: the prompts get the passages related to the topic instead of
+      // the whole memory. config.memory stays the full text; recall is never saved.
       if (this.embeddingService && this.embeddingService.isAvailable()) {
         try {
           const topicEmbedding = await this.embeddingService.embed(topic);
           if (topicEmbedding) {
             for (const [agentId, config] of Object.entries(agentConfigs)) {
-              const embData = await this.store.loadMemoryEmbeddings(agentId);
-              if (embData && embData.chunks && embData.chunks.length > 0) {
-                const relevant = this.embeddingService.searchSimilar(topicEmbedding, embData.chunks, 5);
-                if (relevant.length > 0) {
-                  config.memory = "Relevant memories:\n" + relevant.map((r) => `- ${r.text}`).join("\n");
-                }
-              }
+              const index = await this.store.loadMemoryEmbeddings(agentId);
+              config.recalledMemory = recallMemory({
+                embeddingService: this.embeddingService, memory: config.memory, index, topicEmbedding
+              });
             }
           }
         } catch (embError) {
@@ -127,7 +127,10 @@ class DiscussionOrchestrator {
         researchContext = this.researchService.formatAsContext(results);
         run._researchContext = researchContext;
         if (results.length > 0) {
-          run._researchSources = results.map((r) => ({ title: r.title, url: r.url, snippet: r.snippet }));
+          // A branch keeps the pages its earlier rounds cited (those have a round).
+          const cited = (run._researchSources || []).filter((s) => s.round);
+          run._researchSources = mergeSources(
+            cleanSources(results.map((r) => ({ title: r.title, url: r.url, snippet: r.snippet }))), cited);
         }
         if (emitter) emitter.emit("research-complete", { sourceCount: results.length, sources: run._researchSources || [] });
       }
@@ -163,7 +166,7 @@ class DiscussionOrchestrator {
             coordinatorConfig.identity,
             coordinatorConfig.system,
             "Coordinator Memory:",
-            coordinatorConfig.memory,
+            coordinatorConfig.recalledMemory || coordinatorConfig.memory,
             safetySystemAddendum()
           ].join("\n\n");
 
@@ -204,11 +207,13 @@ class DiscussionOrchestrator {
 
           accumulateUsage(run.metadata.tokenUsage, result.usage);
 
-          if (result.sources && result.sources.length > 0 && emitter) {
-            emitter.emit("tool-event", {
+          const coordSources = cleanSources(result.sources, { agentId: "coordinator", agentName: "Coordinator", round });
+          if (coordSources.length > 0) {
+            run._researchSources = mergeSources(run._researchSources, coordSources);
+            if (emitter) emitter.emit("tool-event", {
               type: "web_search", status: "sources",
               round, agentId: "coordinator", agentName: "Coordinator",
-              sources: result.sources
+              sources: coordSources
             });
           }
 
@@ -292,7 +297,7 @@ class DiscussionOrchestrator {
                 config.identity,
                 config.system,
                 "Long-term memory:",
-                config.memory,
+                config.recalledMemory || config.memory,
                 safetySystemAddendum()
               ].join("\n\n");
 
@@ -349,11 +354,13 @@ class DiscussionOrchestrator {
                 tokenUsage: result.usage || null
               });
 
-              if (result.sources && result.sources.length > 0 && emitter) {
-                emitter.emit("tool-event", {
+              const sources = cleanSources(result.sources, { agentId, agentName: message.agentName, round });
+              if (sources.length > 0) {
+                run._researchSources = mergeSources(run._researchSources, sources);
+                if (emitter) emitter.emit("tool-event", {
                   type: "web_search", status: "sources",
                   round, agentId, agentName: message.agentName,
-                  sources: result.sources
+                  sources
                 });
               }
 
@@ -467,9 +474,10 @@ class DiscussionOrchestrator {
       if (settings.autoMemory !== false) {
         try {
           if (emitter) emitter.emit("memory-update-start", { runId: run.id });
-          await this.updateAgentMemories(run, agentConfigs, effectiveSettings, { llm, isCancelled });
+          const outcome = await this.updateAgentMemories(run, agentConfigs, effectiveSettings, { llm, isCancelled });
           if (isCancelled()) return await endCancelled();
-          if (emitter) emitter.emit("memory-update-complete", { runId: run.id });
+          // Says which memories changed and which did not, with a line for the page.
+          if (emitter) emitter.emit("memory-update-complete", { runId: run.id, ...outcome });
 
           // Auto-prune if memory has grown beyond threshold
           if (this.memoryPruner) {
@@ -535,13 +543,17 @@ class DiscussionOrchestrator {
   async updateAgentMemories(run, agentConfigs, settings, { llm = this.openaiService, isCancelled = () => false } = {}) {
     const agentIds = getScientistAgentIds();
 
-    const results = await Promise.allSettled(
-      agentIds.map(async (agentId) => {
-        const config = agentConfigs[agentId];
+    const updated = [];
+    const failed = [];
+
+    await Promise.all(agentIds.map(async (agentId) => {
+      const agentName = getAgent(agentId)?.name || agentId;
+      try {
         const agentMessages = [];
         for (const round of run.roundMessages || []) {
           for (const msg of round.messages || []) {
-            if (msg.agentId === agentId) {
+            // A "no reply" placeholder is not something the agent said.
+            if (msg.agentId === agentId && !msg.error) {
               agentMessages.push(`Round ${round.round}: ${msg.content}`);
             }
           }
@@ -549,7 +561,7 @@ class DiscussionOrchestrator {
 
         if (agentMessages.length === 0) return;
 
-        const existingMemory = config.memory || "";
+        const existingMemory = agentConfigs[agentId].memory || "";
         const result = await llm.generate({
           systemPrompt: "You are a memory manager. Given an agent's responses from a discussion and their existing memory, produce 2-3 concise new lines to append to their memory. Focus on key learnings, positions taken, and areas for growth. Output ONLY the new lines to append, nothing else.",
           userPrompt: `Agent: ${agentId}\nTopic: ${run.topic}\n\nAgent responses:\n${agentMessages.join("\n\n")}\n\nExisting memory:\n${existingMemory}`,
@@ -560,36 +572,27 @@ class DiscussionOrchestrator {
         const newLines = (result.text || "").trim();
         // Cancelled while this reply was on its way: leave the memory as it was.
         if (isCancelled()) return;
-        if (newLines) {
-          const updated = `${existingMemory.trimEnd()}\n\n## Session: ${run.id}\n${newLines}\n`;
-          await this.store.writeAgentMemory(agentId, updated);
+        if (!newLines) throw new Error("the model returned nothing to save");
 
-          // Reindex embeddings for this agent's memory
-          if (this.embeddingService && this.embeddingService.isAvailable()) {
-            try {
-              const { chunkMemory, truncateEmbedding } = require("../services/embeddingService");
-              const chunks = chunkMemory(updated);
-              if (chunks.length > 0) {
-                const embeddings = await this.embeddingService.embedBatch(chunks);
-                await this.store.saveMemoryEmbeddings(agentId, {
-                  agentId,
-                  model: this.embeddingService.model,
-                  updatedAt: new Date().toISOString(),
-                  chunks: chunks.map((text, i) => ({ text, embedding: truncateEmbedding(embeddings[i]) }))
-                });
-              }
-            } catch (embErr) {
-              logger.warn("Failed to index memory embeddings", { agentId, error: embErr.message });
-            }
-          }
-        }
-      })
-    );
+        // Add to the memory as it is stored now, not as it was when the run
+        // started, so an edit or another run's lines are kept.
+        await this.store.updateAgentMemory(agentId, (current) =>
+          `${current.trimEnd()}\n\n## Session: ${run.id}\n${newLines}\n`);
+        updated.push({ agentId, agentName });
+        await indexAgentMemory({ store: this.store, embeddingService: this.embeddingService, agentId });
+      } catch (error) {
+        failed.push({ agentId, agentName, error: error.message });
+      }
+    }));
 
-    const failures = results.filter((r) => r.status === "rejected");
-    if (failures.length > 0) {
-      logger.warn("Some agent memory updates failed", { count: failures.length });
+    // They finish in any order; report them in the agents' usual order.
+    const byRoster = (a, b) => agentIds.indexOf(a.agentId) - agentIds.indexOf(b.agentId);
+    updated.sort(byRoster);
+    failed.sort(byRoster);
+    if (failed.length > 0 && !isCancelled()) {
+      logger.warn("Some agent memory updates failed", { count: failed.length, error: failed[0].error });
     }
+    return { updated, failed, message: describeMemoryUpdate(updated, failed) };
   }
 
   async generateTitle(topic, settings, usageTotals = null, llm = this.openaiService) {
@@ -627,6 +630,15 @@ class DiscussionOrchestrator {
 
     return configs;
   }
+}
+
+// One line for the page about what the memory update really did.
+function describeMemoryUpdate(updated, failed) {
+  if (failed.length === 0) return updated.length > 0 ? "Agent memories updated." : "No agent memories needed updating.";
+  if (updated.length === 0) return `Agent memories were not updated: ${failed[0].error}`;
+  const names = updated.map((a) => a.agentName).join(", ");
+  const missed = failed.map((a) => `${a.agentName} (${a.error})`).join(", ");
+  return `Memory updated for ${names}. Not updated: ${missed}.`;
 }
 
 function buildWebSearchTools(provider) {

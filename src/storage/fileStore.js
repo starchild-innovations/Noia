@@ -200,6 +200,24 @@ class FileStore {
     });
   }
 
+  /**
+   * Changes an agent's memory based on what is stored at this moment: `change`
+   * gets the current text and returns the new text, or null to leave it alone.
+   * No other write can land in between. Returns true when something was written.
+   */
+  async updateAgentMemory(agentId, change) {
+    return this._withLock(`memory:${agentId}`, async () => {
+      // Checked first so a deleted agent's folder is not created again.
+      if (!(await this.readText(this.agentPath(agentId, "identity.md")))) {
+        throw new AppError(`Agent ${agentId} no longer exists.`, 404);
+      }
+      const next = change(await this.readText(this.agentPath(agentId, "memory.md")));
+      if (typeof next !== "string") return false;
+      await this.writeText(this.agentPath(agentId, "memory.md"), next);
+      return true;
+    });
+  }
+
   async appendAgentSessionEntry(agentId, runId, entry) {
     return this._withLock(`session:${agentId}:${runId}`, async () => {
       const sessionPath = path.join(this.agentsDir, agentId, "sessions", `${runId}.json`);
@@ -295,6 +313,9 @@ class FileStore {
     newRun.roundMessages = (source.roundMessages || []).filter((r) => r.round <= afterRound);
     newRun.branchedFrom = { runId: sourceRunId, round: afterRound };
     newRun._researchContext = source._researchContext || "";
+    // Background sources have no round; cited pages belong to the round that cited them.
+    const sources = (source._researchSources || []).filter((s) => !s.round || s.round <= afterRound);
+    if (sources.length > 0) newRun._researchSources = sources;
     return newRun;
   }
 

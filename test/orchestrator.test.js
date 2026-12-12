@@ -71,6 +71,7 @@ class MockStore {
 
   async readAgentMemory() { return "# Memory"; }
   async writeAgentMemory() {}
+  async updateAgentMemory() { return true; }
   async listAgents() { return []; }
 }
 

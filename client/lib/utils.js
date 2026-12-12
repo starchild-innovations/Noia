@@ -15,3 +15,8 @@ export function agentCssClass(agentId) {
   };
   return map[agentId] || "custom";
 }
+
+// Source addresses come from web searches: only plain web links become links.
+export function isWebUrl(value) {
+  return typeof value === "string" && /^https?:\/\//i.test(value);
+}

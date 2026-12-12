@@ -1,4 +1,5 @@
 <script>
+  import { isWebUrl } from "../lib/utils.js";
   export let sources = [];
 </script>
 
@@ -12,7 +13,7 @@
           {#if source.agentName}
             <span class="source-agent">via {source.agentName}{#if source.round} (round {source.round}){/if}</span>
           {/if}
-          {#if source.url}
+          {#if isWebUrl(source.url)}
             <a href={source.url} target="_blank" rel="noopener noreferrer" class="source-url">{source.url}</a>
           {/if}
           {#if source.snippet}

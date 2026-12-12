@@ -223,6 +223,23 @@ class SqliteStore {
       .run(content, new Date().toISOString(), agentId);
   }
 
+  /**
+   * Changes an agent's memory based on what is stored at this moment: `change`
+   * gets the current text and returns the new text, or null to leave it alone.
+   * Returns true when something was written.
+   */
+  async updateAgentMemory(agentId, change) {
+    return this.db.transaction(() => {
+      const row = this.db.prepare("SELECT memory FROM agents WHERE id = ?").get(agentId);
+      if (!row) throw new AppError(`Agent ${agentId} no longer exists.`, 404);
+      const next = change(row.memory || "");
+      if (typeof next !== "string") return false;
+      this.db.prepare("UPDATE agents SET memory = ?, updated_at = ? WHERE id = ?")
+        .run(next, new Date().toISOString(), agentId);
+      return true;
+    }).immediate();
+  }
+
   async appendAgentSessionEntry(agentId, runId, entry) {
     const row = this.db.prepare("SELECT data FROM agent_sessions WHERE agent_id = ? AND run_id = ?").get(agentId, runId);
     let session;
@@ -300,6 +317,9 @@ class SqliteStore {
     newRun.roundMessages = (source.roundMessages || []).filter((r) => r.round <= afterRound);
     newRun.branchedFrom = { runId: sourceRunId, round: afterRound };
     newRun._researchContext = source._researchContext || "";
+    // Background sources have no round; cited pages belong to the round that cited them.
+    const sources = (source._researchSources || []).filter((s) => !s.round || s.round <= afterRound);
+    if (sources.length > 0) newRun._researchSources = sources;
     return newRun;
   }
 

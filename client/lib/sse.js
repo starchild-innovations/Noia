@@ -197,8 +197,12 @@ export function connectSSE(runId) {
     statusText.set("Updating agent memories...");
   });
 
-  source.addEventListener("memory-update-complete", () => {
-    addToast("Agent memories updated.");
+  source.addEventListener("memory-update-complete", (e) => {
+    try {
+      // The server says which memories changed; a failure stays up longer.
+      const data = JSON.parse(e.data);
+      addToast(data.message || "Memory update finished.", data.failed && data.failed.length > 0 ? "error" : "info");
+    } catch { /* ignore */ }
   });
 
   source.addEventListener("run-complete", async (e) => {
