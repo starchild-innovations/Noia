@@ -177,6 +177,7 @@ All configuration is via environment variables. See [.env.example](.env.example)
 |----------|---------|-------------|
 | `LLM_PROVIDER` | `openai` | `openai` or `anthropic` |
 | `OPENAI_API_KEY` | *(required unless `LLM_PROVIDER=anthropic`)* | OpenAI API key. Also used for memory-recall embeddings; without it, recall is off. |
+| `OPENAI_MAX_OUTPUT_TOKENS` | `1200` | Longest reply an agent may write with OpenAI, in tokens (the final report gets at least 4000). A reply that reaches it is marked as cut off on the page and in the exports; raise it if you see that. |
 | `ANTHROPIC_API_KEY` | *(required if `LLM_PROVIDER=anthropic`)* | Anthropic API key |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Anthropic model for the debate |
 | `ANTHROPIC_MAX_OUTPUT_TOKENS` | `16000` | Token ceiling for every Anthropic call, including the model's thinking. Smaller per-call limits are raised to this. |

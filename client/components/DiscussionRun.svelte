@@ -1,7 +1,7 @@
 <script>
   import { currentRun, activeRunId, sseRounds, sseFinalReport, liveTokens, currentModel, sseResearchSources } from "../stores.js";
   import { clientCalculateCost, formatCost } from "../lib/costs.js";
-  import { escapeHtml } from "../lib/utils.js";
+  import { describeCutOffs } from "../lib/utils.js";
   import { api } from "../lib/api.js";
   import { addToast } from "../lib/toastManager.js";
   import RoundCard from "./RoundCard.svelte";
@@ -21,6 +21,8 @@
   $: evalMetrics = run?.metadata?.evaluationMetrics;
   $: evalGraph = run?.metadata?.argumentGraph;
   $: hasReport = Boolean(finalText);
+  // Replies that stopped before they were finished, with the reason for each.
+  $: cutOffs = run?.metadata?.cutOffs || [];
   $: researchSources = run?._researchSources || ($activeRunId ? $sseResearchSources : []);
 
   async function copyReport() {
@@ -60,6 +62,9 @@
     </span>
     {#if run.metadata?.status === "failed"}
       <div class="run-error" role="alert">This run failed: {run.metadata.error || "no reason was recorded."}</div>
+    {/if}
+    {#if cutOffs.length > 0}
+      <div class="run-cut-off" role="status">This run is not complete. {describeCutOffs(cutOffs)}</div>
     {/if}
   </div>
 {:else if $activeRunId}

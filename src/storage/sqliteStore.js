@@ -170,6 +170,7 @@ class SqliteStore {
         }
         if (parsed.metadata && parsed.metadata.tokenUsage) meta.tokenUsage = parsed.metadata.tokenUsage;
         if (parsed.metadata && parsed.metadata.model) meta.model = parsed.metadata.model;
+        if (parsed.metadata && parsed.metadata.cutOffs && parsed.metadata.cutOffs.length > 0) meta.cutOffCount = parsed.metadata.cutOffs.length;
       } catch { /* skip */ }
       return meta;
     });

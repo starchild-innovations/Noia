@@ -60,6 +60,9 @@
   data-round={round} data-agent-id={message.agentId}>
   <header>
     <h4>{message.agentName || message.agentId}</h4>
+    {#if message.cutOff}
+      <span class="cut-off-badge" title="Cut off: {message.cutOff}.">cut off</span>
+    {/if}
     <span class="msg-time">
       {#if isStreaming}streaming...{:else}{new Date(message.timestamp).toLocaleTimeString()}{/if}
     </span>

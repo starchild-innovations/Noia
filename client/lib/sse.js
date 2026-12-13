@@ -79,6 +79,24 @@ export function connectSSE(runId) {
     } catch { /* ignore */ }
   });
 
+  // A try failed part-way and starts again: drop its text, so it is not shown twice.
+  source.addEventListener("stream-restart", (e) => {
+    try {
+      const data = JSON.parse(e.data);
+      if (data.agentId === "coordinator") {
+        sseFinalReport.set("");
+        return;
+      }
+      sseRounds.update((rounds) => {
+        const updated = [...rounds];
+        const currentRound = updated.find((r) => r.round === data.round);
+        const msg = currentRound && currentRound.messages.find((m) => m.agentId === data.agentId && m._streaming);
+        if (msg) msg.content = "";
+        return updated;
+      });
+    } catch { /* ignore */ }
+  });
+
   source.addEventListener("agent-response", (e) => {
     try {
       const data = JSON.parse(e.data);
@@ -93,6 +111,7 @@ export function connectSSE(runId) {
           content: data.content || "",
           timestamp: data.timestamp,
           tokenUsage: data.tokenUsage,
+          cutOff: data.cutOff || null,
           _streaming: false
         };
         if (idx >= 0) {
@@ -210,6 +229,7 @@ export function connectSSE(runId) {
     // otherwise the browser reports the ended stream as an error while the run
     // is being fetched below, and a finished run shows "failed or connection lost".
     source.close();
+    let cutOffCount = 0;
     try {
       const data = JSON.parse(e.data);
       if (data.tokenUsage) {
@@ -222,9 +242,11 @@ export function connectSSE(runId) {
       // Fetch full run to replace SSE-accumulated state
       const result = await api.getRun(runId);
       currentRun.set(result.run);
+      cutOffCount = (result.run.metadata?.cutOffs || []).length;
     } catch { /* ignore */ }
     finishRun();
-    addToast("Discussion completed.");
+    if (cutOffCount > 0) addToast("The discussion ended, but not every reply is complete. See the note on the run.", "warning");
+    else addToast("Discussion completed.");
     refreshHistory();
   });
 

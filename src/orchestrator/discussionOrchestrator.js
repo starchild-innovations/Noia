@@ -18,6 +18,7 @@ const { sleepUnlessCancelled } = require("../services/cancellation");
 const { setPaused } = require("./runManager");
 const { indexAgentMemory, recallMemory } = require("../services/memoryIndex");
 const { cleanSources, mergeSources } = require("../utils/sources");
+const { markCutOff, cutOffReplies } = require("../utils/cutOff");
 
 // Hands the run's cancel signal to every model call a service makes, so a
 // cancelled run stops the request in flight instead of waiting for it.
@@ -69,6 +70,9 @@ class DiscussionOrchestrator {
       model: effectiveSettings.model,
       tokenUsage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 }
     };
+    // Replies that stopped before they were finished, listed at the top of the run
+    // and its exports. A branch starts with those of the rounds it keeps.
+    run.metadata.cutOffs = cutOffReplies(run.roundMessages);
     if (!run.roundSummaries) run.roundSummaries = {};
     const compressionEnabled = settings.contextCompression !== false && rounds > 3;
 
@@ -188,6 +192,9 @@ class DiscussionOrchestrator {
           const onCoordToolEvent = emitter ? (evt) => {
             emitter.emit("tool-event", { round, agentId: "coordinator", ...evt });
           } : undefined;
+          const onCoordRestart = emitter ? () => {
+            emitter.emit("stream-restart", { round, agentId: "coordinator" });
+          } : undefined;
 
           let result = useStreaming && typeof llm.generateStream === "function"
             ? await llm.generateStream({
@@ -196,6 +203,7 @@ class DiscussionOrchestrator {
                 override: coordOverride,
                 onToken: onCoordToken,
                 onToolEvent: onCoordToolEvent,
+                onRestart: onCoordRestart,
                 tools: coordTools
               })
             : await llm.generate({
@@ -217,7 +225,12 @@ class DiscussionOrchestrator {
             });
           }
 
-          let finalReport = ensureFinalReportStructure(result.text, topic);
+          const reportCutOff = result.cutOff || null;
+          if (reportCutOff) {
+            logger.warn("The final report was cut off", { runId: run.id, reason: reportCutOff });
+            run.metadata.cutOffs.push({ what: "Final report", reason: reportCutOff });
+          }
+          let finalReport = ensureFinalReportStructure(markCutOff(result.text, reportCutOff), topic, reportCutOff);
           if (medicalTopic) {
             finalReport = ensureMedicalDisclaimer(finalReport);
           }
@@ -243,7 +256,7 @@ class DiscussionOrchestrator {
           await this.store.saveExport(run.id, finalReport);
           await this.store.saveRun(run);
           if (emitter) {
-            emitter.emit("final-report", { report: finalReport, tokenUsage: run.metadata.tokenUsage });
+            emitter.emit("final-report", { report: finalReport, cutOff: reportCutOff, tokenUsage: run.metadata.tokenUsage });
             emitter.emit("round-complete", { round });
           }
           continue;
@@ -320,6 +333,9 @@ class DiscussionOrchestrator {
               const onToolEvent = emitter ? (evt) => {
                 emitter.emit("tool-event", { round, agentId, ...evt });
               } : undefined;
+              const onRestart = emitter ? () => {
+                emitter.emit("stream-restart", { round, agentId });
+              } : undefined;
 
               const result = useStreaming && typeof service.generateStream === "function"
                 ? await service.generateStream({
@@ -328,6 +344,7 @@ class DiscussionOrchestrator {
                     override: agentOverride,
                     onToken,
                     onToolEvent,
+                    onRestart,
                     tools
                   })
                 : await service.generate({
@@ -338,7 +355,9 @@ class DiscussionOrchestrator {
                   });
 
               accumulateUsage(run.metadata.tokenUsage, result.usage);
-              const response = ensureAgentResponseStructure(result.text);
+              const cutOff = result.cutOff || null;
+              if (cutOff) logger.warn("An agent's reply was cut off", { agentId, round, reason: cutOff });
+              const response = ensureAgentResponseStructure(markCutOff(result.text, cutOff), cutOff);
 
               const message = {
                 agentId,
@@ -347,11 +366,12 @@ class DiscussionOrchestrator {
                 content: response,
                 tokenUsage: result.usage || null
               };
+              if (cutOff) message.cutOff = cutOff;
 
               if (emitter) emitter.emit("agent-response", {
                 round, agentId, agentName: message.agentName,
                 content: response, timestamp: message.timestamp,
-                tokenUsage: result.usage || null
+                tokenUsage: result.usage || null, cutOff
               });
 
               const sources = cleanSources(result.sources, { agentId, agentName: message.agentName, round });
@@ -393,6 +413,8 @@ class DiscussionOrchestrator {
                   round, agentId, agentName: getAgent(agentId)?.name || agentId,
                   attempt: attempt + 1, maxRetries, error: agentError.message
                 });
+                // The new try starts over: drop what this one had streamed.
+                if (emitter) emitter.emit("stream-restart", { round, agentId });
                 await sleepUnlessCancelled(delay, signal);
                 if (isCancelled()) throw agentError; // cancelled during the pause: no further try
                 continue;
@@ -433,6 +455,7 @@ class DiscussionOrchestrator {
         }
 
         run.roundMessages.push(roundRecord);
+        run.metadata.cutOffs = cutOffReplies(run.roundMessages);
         await this.store.saveRun(run);
         if (emitter) emitter.emit("round-complete", { round });
 
@@ -569,16 +592,21 @@ class DiscussionOrchestrator {
         });
         accumulateUsage(run.metadata.tokenUsage, result.usage);
 
-        const newLines = (result.text || "").trim();
+        let newLines = (result.text || "").trim();
         // Cancelled while this reply was on its way: leave the memory as it was.
         if (isCancelled()) return;
         if (!newLines) throw new Error("the model returned nothing to save");
+        if (result.cutOff) {
+          // Keep the finished lines; half a line would stay in the memory for good.
+          newLines = newLines.split(/\r?\n/).slice(0, -1).join("\n").trim();
+          if (!newLines) throw new Error(`${result.cutOff}, with no finished line to save`);
+        }
 
         // Add to the memory as it is stored now, not as it was when the run
         // started, so an edit or another run's lines are kept.
         await this.store.updateAgentMemory(agentId, (current) =>
           `${current.trimEnd()}\n\n## Session: ${run.id}\n${newLines}\n`);
-        updated.push({ agentId, agentName });
+        updated.push({ agentId, agentName, ...(result.cutOff ? { cutOff: result.cutOff } : {}) });
         await indexAgentMemory({ store: this.store, embeddingService: this.embeddingService, agentId });
       } catch (error) {
         failed.push({ agentId, agentName, error: error.message });
@@ -602,6 +630,7 @@ class DiscussionOrchestrator {
       override: { ...settings, maxOutputTokens: 60 }
     });
     if (usageTotals) accumulateUsage(usageTotals, result.usage);
+    if (result.cutOff) return null; // half a title is worse than the topic itself
     const title = (result.text || "").trim().replace(/^["']|["']$/g, "");
     return title || null;
   }
@@ -617,7 +646,7 @@ class DiscussionOrchestrator {
     });
 
     accumulateUsage(run.metadata.tokenUsage, result.usage);
-    return (result.text || "").trim();
+    return markCutOff(result.text, result.cutOff);
   }
 
   async loadAllAgentConfigs() {
@@ -634,11 +663,13 @@ class DiscussionOrchestrator {
 
 // One line for the page about what the memory update really did.
 function describeMemoryUpdate(updated, failed) {
-  if (failed.length === 0) return updated.length > 0 ? "Agent memories updated." : "No agent memories needed updating.";
+  const short = updated.filter((a) => a.cutOff).map((a) => a.agentName).join(", ");
+  const note = short ? ` An unfinished last line was left out for ${short}.` : "";
+  if (failed.length === 0) return updated.length > 0 ? `Agent memories updated.${note}` : "No agent memories needed updating.";
   if (updated.length === 0) return `Agent memories were not updated: ${failed[0].error}`;
   const names = updated.map((a) => a.agentName).join(", ");
   const missed = failed.map((a) => `${a.agentName} (${a.error})`).join(", ");
-  return `Memory updated for ${names}. Not updated: ${missed}.`;
+  return `Memory updated for ${names}. Not updated: ${missed}.${note}`;
 }
 
 function buildWebSearchTools(provider) {

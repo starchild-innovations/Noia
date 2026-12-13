@@ -553,6 +553,24 @@ hr {
   font-size: 0.85em;
 }
 
+.run-cut-off {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid #f0c36d;
+  border-radius: 8px;
+  background: #fff8e6;
+  color: #6b4300;
+}
+
+.cut-off-badge {
+  padding: 1px 6px;
+  border: 1px solid #f0c36d;
+  border-radius: 8px;
+  background: #fff8e6;
+  color: #6b4300;
+  font-size: 0.75rem;
+}
+
 .msg-card.streaming .msg-time {
   color: var(--accent);
   animation: pulse 1.2s infinite;

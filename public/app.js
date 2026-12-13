@@ -360,6 +360,18 @@ function connectSSE(runId) {
     } catch { /* SSE error handling */ }
   });
 
+  // A try failed part-way and starts again: drop its text, so it is not shown twice.
+  source.addEventListener("stream-restart", (e) => {
+    try {
+      const data = JSON.parse(e.data);
+      const target = data.agentId === "coordinator" ? els.finalReport : streamingCards.get(`${data.round}-${data.agentId}`);
+      if (!target) return;
+      target._rawText = "";
+      const contentEl = target === els.finalReport ? target : target.querySelector(".msg-content");
+      contentEl.innerHTML = "";
+    } catch { /* SSE error handling */ }
+  });
+
   source.addEventListener("agent-response", (e) => {
     try {
       const data = JSON.parse(e.data);
@@ -368,7 +380,8 @@ function connectSSE(runId) {
       if (streamCard) {
         streamCard.classList.remove("streaming");
         streamCard.querySelector(".msg-time").textContent = new Date(data.timestamp).toLocaleTimeString();
-        streamCard.querySelector(".msg-content").innerHTML = renderMarkdown(data.content || "");
+        showFinalMarkdown(streamCard.querySelector(".msg-content"), data.content);
+        addCutOffBadge(streamCard, data);
         streamingCards.delete(key);
       } else if (currentRoundCard) {
         appendMessageToRound(currentRoundCard, data);
@@ -405,7 +418,7 @@ function connectSSE(runId) {
     try {
       const data = JSON.parse(e.data);
       els.finalReport._rawText = "";
-      els.finalReport.innerHTML = renderMarkdown(data.report || "");
+      showFinalMarkdown(els.finalReport, data.report);
       els.finalReport.classList.remove("hidden");
       toggleRunButtons(true);
       if (data.tokenUsage) displayTokens(data.tokenUsage);
@@ -497,6 +510,23 @@ function connectSSE(runId) {
   });
 }
 
+// One line naming the replies that stopped before they were finished, by reason.
+function describeCutOffs(cutOffs) {
+  const byReason = new Map();
+  for (const c of cutOffs || []) byReason.set(c.reason, [...(byReason.get(c.reason) || []), c.what]);
+  return [...byReason].map(([reason, whats]) => `Cut off because ${reason}: ${whats.join("; ")}.`).join(" ");
+}
+
+// Marks a reply that stopped before it was finished, with the reason as its title.
+function addCutOffBadge(card, message) {
+  if (!message.cutOff) return;
+  const badge = document.createElement("span");
+  badge.className = "cut-off-badge";
+  badge.textContent = "cut off";
+  badge.title = `Cut off: ${message.cutOff}.`;
+  card.querySelector("h4").after(badge);
+}
+
 function closeSSE() {
   if (state.eventSource) {
     state.eventSource.close();
@@ -520,6 +550,13 @@ function scheduleMarkdownUpdate(element, rawTextSource) {
     element.innerHTML = renderMarkdown(source._rawText || "");
     element._mdTimer = null;
   }, 80);
+}
+
+// The finished text. A streaming update still waiting would replace it again.
+function showFinalMarkdown(element, text) {
+  clearTimeout(element._mdTimer);
+  element._mdTimer = null;
+  element.innerHTML = renderMarkdown(text || "");
 }
 
 async function onSubmitUserInput() {
@@ -777,7 +814,9 @@ function setFormLocked(locked) {
 async function loadRunById(runId) {
   try {
     const data = await fetchJson(`/api/runs/${encodeURIComponent(runId)}`);
+    if (state.activeRunId) return; // another run was started meanwhile
     state.currentRun = data.run;
+    renderRun(data.run); // the saved run, with its notes and its export buttons
   } catch { /* ignore */ }
 }
 
@@ -802,6 +841,7 @@ function appendMessageToRound(roundCard, data) {
   fragment.querySelector("h4").textContent = data.agentName || data.agentId;
   fragment.querySelector(".msg-time").textContent = new Date(data.timestamp).toLocaleTimeString();
   fragment.querySelector(".msg-content").innerHTML = renderMarkdown(data.content || "");
+  addCutOffBadge(msgCard, data);
   msgCard.classList.add(agentCssClass(data.agentId));
   roundCard.querySelector(".messages").appendChild(fragment);
   const appended = roundCard.querySelector(".messages").lastElementChild;
@@ -849,6 +889,7 @@ function renderHistory(runs) {
       <h4>${escapeHtml(run.title || run.topic)}</h4>
       <p>${escapeHtml(run.id)} | ${escapeHtml(run.status)} | ${new Date(run.createdAt).toLocaleString()}</p>
       ${branchInfo}
+      ${run.cutOffCount ? `<span class="cut-off-badge">${Number(run.cutOffCount)} cut off</span>` : ""}
     `;
 
     item.addEventListener("click", async () => {
@@ -1033,10 +1074,12 @@ function renderRun(run) {
   }
 
   els.runMeta.classList.remove("empty");
+  const cutOffs = (run.metadata && run.metadata.cutOffs) || [];
   els.runMeta.innerHTML = `
     <strong>${escapeHtml(run.title || run.topic)}</strong><br />
     <span>${escapeHtml(run.id)}</span><br />
     <span>Rounds: ${escapeHtml(String(run.rounds || 0))} | Status: ${escapeHtml(run.metadata ? run.metadata.status : "unknown")}</span>
+    ${cutOffs.length > 0 ? `<div class="run-cut-off" role="status">This run is not complete. ${escapeHtml(describeCutOffs(cutOffs))}</div>` : ""}
   `;
 
   els.roundsContainer.innerHTML = "";
@@ -1053,6 +1096,7 @@ function renderRun(run) {
       msgFrag.querySelector("h4").textContent = message.agentName || message.agentId;
       msgFrag.querySelector(".msg-time").textContent = new Date(message.timestamp).toLocaleTimeString();
       msgFrag.querySelector(".msg-content").innerHTML = renderMarkdown(message.content || "");
+      addCutOffBadge(msgCard, message);
       msgCard.classList.add(agentCssClass(message.agentId));
       msgCard.dataset.round = round.round;
       msgCard.dataset.agentId = message.agentId;

@@ -2,6 +2,7 @@ const Anthropic = require("@anthropic-ai/sdk");
 const { logger } = require("../utils/logger");
 const { AppError } = require("../utils/errors");
 const { classifyProviderError, describeProviderFailure } = require("./providerErrors");
+const { anthropicCutOff } = require("../utils/cutOff");
 const { RunCancelledError, throwIfCancelled, linkCancel, createIdleTimeout, sleepUnlessCancelled } = require("./cancellation");
 
 // Current Claude models can decline a request (stop_reason "refusal"). Retrying
@@ -61,10 +62,9 @@ class AnthropicService {
         );
 
         timeout.clear();
-        if (response.stop_reason === "max_tokens") {
-          logger.warn("Anthropic response hit max_tokens and may be cut off", { model, maxTokens });
-        }
         assertNotRefused(response);
+        const cutOff = anthropicCutOff(response);
+        if (cutOff) logger.warn("Anthropic reply was cut off", { model, maxTokens, reason: response.stop_reason });
 
         const text = (response.content || [])
           .filter((block) => block.type === "text")
@@ -81,11 +81,11 @@ class AnthropicService {
           : null;
 
         if (!text) {
-          throw new Error("Anthropic response did not include output text.");
+          throw new Error(cutOff ? `${cutOff} before any text was written` : "Anthropic response did not include output text.");
         }
 
         const sources = extractWebSources(response);
-        return { text, usage, sources };
+        return { text, usage, sources, cutOff };
       } catch (error) {
         timeout.clear();
         if (signal && signal.aborted) throw new RunCancelledError();
@@ -110,7 +110,9 @@ class AnthropicService {
     throw new AppError("Anthropic generation failed unexpectedly.", 502);
   }
 
-  async generateStream({ systemPrompt, userPrompt, override = {}, onToken, onToolEvent, tools, signal }) {
+  // `onRestart` is called before a new try when part of a reply was already sent
+  // to `onToken`, so the caller can drop it instead of showing the text twice.
+  async generateStream({ systemPrompt, userPrompt, override = {}, onToken, onToolEvent, onRestart, tools, signal }) {
     this.assertReady();
 
     const model = override.model || this.config.model;
@@ -131,6 +133,7 @@ class AnthropicService {
       // limit on the whole reply: a long answer that keeps streaming is not cut
       // off and paid for again.
       const timeout = createIdleTimeout(controller, this.config.timeoutMs);
+      let sentText = false;
 
       try {
         const stream = this.client.messages.stream(
@@ -149,6 +152,7 @@ class AnthropicService {
 
         stream.on("text", (text) => {
           timeout.touch();
+          sentText = true;
           if (onToken) onToken(text);
         });
 
@@ -160,10 +164,9 @@ class AnthropicService {
 
         const message = await stream.finalMessage();
         timeout.clear();
-        if (message.stop_reason === "max_tokens") {
-          logger.warn("Anthropic response hit max_tokens and may be cut off", { model, maxTokens });
-        }
         assertNotRefused(message);
+        const cutOff = anthropicCutOff(message);
+        if (cutOff) logger.warn("Anthropic reply was cut off", { model, maxTokens, reason: message.stop_reason });
 
         const text = (message.content || [])
           .filter((block) => block.type === "text")
@@ -180,11 +183,11 @@ class AnthropicService {
           : null;
 
         if (!text) {
-          throw new Error("Anthropic stream did not produce output text.");
+          throw new Error(cutOff ? `${cutOff} before any text was written` : "Anthropic stream did not produce output text.");
         }
 
         const sources = extractWebSources(message);
-        return { text, usage, sources };
+        return { text, usage, sources, cutOff };
       } catch (error) {
         timeout.clear();
         if (signal && signal.aborted) throw new RunCancelledError();
@@ -200,6 +203,7 @@ class AnthropicService {
           });
         }
 
+        if (sentText && onRestart) onRestart();
         await sleepUnlessCancelled(350 * attempt, signal);
       } finally {
         unlink();

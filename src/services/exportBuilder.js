@@ -1,5 +1,6 @@
 const { calculateCost, formatCost } = require("./costCalculator");
 const { cleanSources } = require("../utils/sources");
+const { describeCutOffs } = require("../utils/cutOff");
 
 function buildMarkdownExport(run) {
   const lines = [];
@@ -10,6 +11,8 @@ function buildMarkdownExport(run) {
   lines.push(`**Model:** ${(run.metadata && run.metadata.model) || "N/A"}  `);
   lines.push(`**Rounds:** ${run.rounds}  `);
   lines.push(`**Status:** ${(run.metadata && run.metadata.status) || "unknown"}  `);
+  const cutOffs = describeCutOffs(run.metadata && run.metadata.cutOffs);
+  if (cutOffs) lines.push(`**Not complete:** ${escMarkdown(cutOffs)}  `);
 
   const usage = run.metadata && run.metadata.tokenUsage;
   if (usage && usage.total_tokens > 0) {
@@ -83,6 +86,9 @@ function buildHtmlExport(run) {
     tokenLine = `<p><strong>Tokens:</strong> ${usage.total_tokens} total (${usage.input_tokens} in / ${usage.output_tokens} out)${costStr}</p>`;
   }
 
+  const cutOffs = describeCutOffs(run.metadata && run.metadata.cutOffs);
+  const cutOffLine = cutOffs ? `<p class="cut-off"><strong>Not complete:</strong> ${escHtml(cutOffs)}</p>` : "";
+
   const roundsHtml = (run.roundMessages || [])
     .map((round) => {
       const msgs = (round.messages || [])
@@ -117,6 +123,7 @@ function buildHtmlExport(run) {
   h1 { margin-bottom: 4px; }
   .meta { color: #5a6772; font-size: 0.9rem; margin-bottom: 20px; }
   .meta p { margin: 2px 0; }
+  .meta .cut-off { color: #7a4b00; }
   .round { border: 1px solid #d6dde3; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
   .round h3 { margin: 0 0 6px; }
   .coord { color: #5a6772; font-size: 0.88rem; margin: 0 0 10px; }
@@ -135,6 +142,7 @@ function buildHtmlExport(run) {
   <p><strong>Date:</strong> ${run.createdAt}</p>
   <p><strong>Model:</strong> ${escHtml((run.metadata && run.metadata.model) || "N/A")}</p>
   <p><strong>Rounds:</strong> ${run.rounds} | <strong>Status:</strong> ${escHtml((run.metadata && run.metadata.status) || "unknown")}</p>
+  ${cutOffLine}
   ${tokenLine}
 </div>
 <hr />

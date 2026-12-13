@@ -67,8 +67,10 @@ class MemoryPruner {
       const result = await this.llmService.generate({
         systemPrompt: "You condense scientific discussion memory sections into a brief summary. Preserve: key positions, important findings, recurring themes, and growth areas. Drop: redundant details, session-specific timestamps, and verbose reasoning. Output ONLY the condensed summary text.",
         userPrompt: `Condense these ${oldSections.length} memory sections into a concise summary (under 300 words):\n\n${oldText}`,
-        override: { maxOutputTokens: 400 }
+        override: { maxOutputTokens: 800 } // room to finish: an unfinished summary is not used
       });
+      // The summary replaces the old sections, so half of one would lose the rest.
+      if (result.cutOff) throw new Error(result.cutOff);
       summary = (result.text || "").trim();
     } catch (llmErr) {
       logger.warn("LLM summarization failed during prune", { agentId, error: llmErr.message });

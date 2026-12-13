@@ -20,6 +20,9 @@
   {#if run.researchSourceCount}
     <span class="research-indicator">{run.researchSourceCount} sources</span>
   {/if}
+  {#if run.cutOffCount}
+    <span class="cut-off-badge">{run.cutOffCount} cut off</span>
+  {/if}
   <button type="button" class="delete-run-btn" on:click|stopPropagation={() => dispatch("delete")}>Delete</button>
   <button type="button" class="compare-run-btn" on:click|stopPropagation={() => dispatch("compare")}>
     {compareRunId && compareRunId !== run.id ? "Compare" : "Select"}

@@ -6,6 +6,9 @@
 //   stub.hold("final");                           // final-report calls never answer
 //   stub.calls                                    // [{ kind, stream, aborted, instructions, input }]
 //   stub.fail("memory"); stub.fail("embeddings")  // these calls answer 400
+//   stub.cutOff("final", "max_output_tokens")     // half the text, status "incomplete" (reason may be "content_filter")
+//   stub.breakOff("agent", { message }, 1)        // half the text, then "failed"; the next calls answer normally
+//   stub.breakOff("agent", null, 1)               // half the text, then the connection ends
 //   stub.cite([{ title, url }])                   // agent replies cite these pages
 //   stub.embedded                                 // every text sent for embedding
 //   await stub.close();
@@ -53,6 +56,8 @@ function startStubProvider() {
   const calls = [];
   const held = new Set();
   const failing = new Set();
+  const cutOffs = new Map(); // kind -> reason
+  const breaks = new Map(); // kind -> { error, times }
   const embedded = [];
   let citations = [];
   const waiters = [];
@@ -102,14 +107,22 @@ function startStubProvider() {
       }
       const annotations = kind === "agent" ? citations.map((c) => ({ type: "url_citation", start_index: 0, end_index: 1, ...c })) : [];
 
-      const text = textFor(kind);
+      const cut = cutOffs.get(kind);
+      const broken = breaks.get(kind);
+      const breaking = Boolean(broken && broken.times > 0);
+      if (breaking) broken.times -= 1;
+      const whole = textFor(kind);
+      const text = cut || breaking ? whole.slice(0, Math.floor(whole.length * 0.45)) : whole;
+      const status = cut ? "incomplete" : breaking ? "failed" : "completed";
       const usage = { input_tokens: 100, output_tokens: 50, total_tokens: 150 };
       const response = {
         id: "resp_stub",
         object: "response",
         model: body.model,
-        status: "completed",
-        output: [{ type: "message", id: "msg_stub", role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations }] }],
+        status,
+        incomplete_details: cut ? { reason: cut } : null,
+        error: breaking && broken.error ? { code: "server_error", ...broken.error } : null,
+        output: [{ type: "message", id: "msg_stub", role: "assistant", status: cut ? "incomplete" : "completed", content: [{ type: "output_text", text, annotations }] }],
         usage
       };
 
@@ -122,7 +135,8 @@ function startStubProvider() {
       const send = (d) => res.write(`event: ${d.type}\ndata: ${JSON.stringify(d)}\n\n`);
       send({ type: "response.created", response: { ...response, status: "in_progress", output: [] } });
       send({ type: "response.output_text.delta", item_id: "msg_stub", output_index: 0, content_index: 0, delta: text });
-      send({ type: "response.completed", response });
+      if (breaking && !broken.error) return res.end(); // the connection ends with the reply unfinished
+      send({ type: `response.${status}`, response });
       res.end();
     });
   });
@@ -140,10 +154,12 @@ function startStubProvider() {
         embedded,
         fail(kind) { failing.add(kind); },
         cite(list) { citations = list; },
+        cutOff(kind, reason = "max_output_tokens") { cutOffs.set(kind, reason); },
+        breakOff(kind, error, times = Infinity) { breaks.set(kind, { error, times }); },
         /** Calls of this kind are accepted but never answered. */
         hold(kind) { held.add(kind); },
         release() { held.clear(); },
-        reset() { calls.length = 0; embedded.length = 0; citations = []; held.clear(); failing.clear(); },
+        reset() { calls.length = 0; embedded.length = 0; citations = []; held.clear(); failing.clear(); cutOffs.clear(); breaks.clear(); },
         /** Resolves when the next call of this kind arrives. */
         waitFor(kind) { return new Promise((res) => waiters.push({ kind, resolve: res })); },
         close() {

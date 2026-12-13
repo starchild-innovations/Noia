@@ -2,6 +2,7 @@ const OpenAI = require("openai");
 const { logger } = require("../utils/logger");
 const { AppError } = require("../utils/errors");
 const { classifyProviderError, describeProviderFailure } = require("./providerErrors");
+const { openaiCutOff } = require("../utils/cutOff");
 const { RunCancelledError, throwIfCancelled, linkCancel, createIdleTimeout, sleepUnlessCancelled } = require("./cancellation");
 
 // OpenAI rejects the reasoning setting on models that do not reason
@@ -14,6 +15,25 @@ function supportsReasoningEffort(model) {
 function reasoningFor(model, effort) {
   const value = String(effort || "").trim();
   return value && supportsReasoningEffort(model) ? { effort: value } : undefined;
+}
+
+// A response can fail after the request was accepted (a server error half-way, a
+// rate limit, a prompt it will not take). Throw its own reason, so it is retried
+// and reported like any other failed call.
+function assertNotFailed(response) {
+  if (!response || response.status !== "failed") return;
+  const detail = response.error || {};
+  const reason = String(detail.message || "").trim() || "OpenAI could not finish the reply";
+  if (detail.code === "invalid_prompt") {
+    const err = new AppError(`OpenAI rejected the request: ${reason}`, 422, { code: detail.code });
+    err.noRetry = true; // the same prompt is refused again
+    throw err;
+  }
+  throw Object.assign(new Error(reason), { code: detail.code });
+}
+
+function noTextError(cutOff, fallback) {
+  return new Error(cutOff ? `${cutOff} before any text was written` : fallback);
 }
 
 class OpenAIService {
@@ -60,21 +80,23 @@ class OpenAIService {
         );
 
         timeout.clear();
+        assertNotFailed(response);
 
         const usage = response.usage || null;
 
         const sources = extractWebSources(response);
+        const cutOff = openaiCutOff(response);
 
         if (response.output_text && response.output_text.trim()) {
-          return { text: response.output_text.trim(), usage, sources };
+          return { text: response.output_text.trim(), usage, sources, cutOff };
         }
 
         const content = extractOutputText(response);
         if (content) {
-          return { text: content, usage, sources };
+          return { text: content, usage, sources, cutOff };
         }
 
-        throw new Error("OpenAI response did not include output text.");
+        throw noTextError(cutOff, "OpenAI response did not include output text.");
       } catch (error) {
         timeout.clear();
         if (signal && signal.aborted) throw new RunCancelledError();
@@ -99,7 +121,9 @@ class OpenAIService {
     throw new AppError("OpenAI generation failed unexpectedly.", 502);
   }
 
-  async generateStream({ systemPrompt, userPrompt, override = {}, onToken, onToolEvent, tools, signal }) {
+  // `onRestart` is called before a new try when part of a reply was already sent
+  // to `onToken`, so the caller can drop it instead of showing the text twice.
+  async generateStream({ systemPrompt, userPrompt, override = {}, onToken, onToolEvent, onRestart, tools, signal }) {
     this.assertReady();
 
     const model = override.model || this.config.model;
@@ -118,6 +142,7 @@ class OpenAIService {
       // limit on the whole reply: a long answer that keeps streaming is not cut
       // off and paid for again.
       const timeout = createIdleTimeout(controller, this.config.timeoutMs);
+      let sentText = false;
 
       try {
         const stream = await this.client.responses.create(
@@ -135,16 +160,20 @@ class OpenAIService {
 
         let fullText = "";
         let usage = null;
-        let completedResponse = null;
+        let finalResponse = null;
 
         for await (const event of stream) {
           timeout.touch(); // every event counts as progress
           if (event.type === "response.output_text.delta") {
             fullText += event.delta;
+            sentText = true;
             if (onToken) onToken(event.delta);
-          } else if (event.type === "response.completed") {
-            usage = event.response && event.response.usage ? event.response.usage : null;
-            completedResponse = event.response;
+          } else if (event.type === "response.completed" || event.type === "response.incomplete") {
+            // "incomplete" is a reply cut off part-way: its usage and sources count too.
+            finalResponse = { status: event.type.slice("response.".length), ...event.response };
+            usage = finalResponse.usage || null;
+          } else if (event.type === "response.failed") {
+            assertNotFailed({ ...event.response, status: "failed" });
           } else if (event.type === "response.web_search_call.searching") {
             if (onToolEvent) onToolEvent({ type: "web_search", status: "searching" });
           } else if (event.type === "response.web_search_call.completed") {
@@ -157,12 +186,17 @@ class OpenAIService {
         if (signal && signal.aborted) throw new RunCancelledError();
         if (timeout.timedOut) throw new Error("The stream stopped sending data.");
 
+        // Every finished reply ends with one of the events above. Without it the
+        // connection closed early, and what arrived is only part of the reply.
+        if (!finalResponse) throw new Error("the connection closed before the reply finished");
+
+        const cutOff = openaiCutOff(finalResponse);
         if (!fullText.trim()) {
-          throw new Error("OpenAI stream did not produce output text.");
+          throw noTextError(cutOff, "OpenAI stream did not produce output text.");
         }
 
-        const sources = extractWebSources(completedResponse);
-        return { text: fullText.trim(), usage, sources };
+        const sources = extractWebSources(finalResponse);
+        return { text: fullText.trim(), usage, sources, cutOff };
       } catch (error) {
         timeout.clear();
         if (signal && signal.aborted) throw new RunCancelledError();
@@ -178,6 +212,7 @@ class OpenAIService {
           });
         }
 
+        if (sentText && onRestart) onRestart();
         await sleepUnlessCancelled(350 * attempt, signal);
       } finally {
         unlink();

@@ -406,6 +406,7 @@ router.get("/discussions/:runId/stream", asyncRoute(async (req, res, next) => {
   const onCoordinatorToken = (d) => send("coordinator-token", d);
   const onToolEvent = (d) => send("tool-event", d);
   const onAgentRetry = (d) => send("agent-retry", d);
+  const onStreamRestart = (d) => send("stream-restart", d);
   const onRoundComplete = (d) => send("round-complete", d);
   const onRoundPaused = (d) => send("round-paused", d);
   const onRoundResumed = (d) => send("round-resumed", d);
@@ -429,6 +430,7 @@ router.get("/discussions/:runId/stream", asyncRoute(async (req, res, next) => {
   emitter.on("coordinator-token", onCoordinatorToken);
   emitter.on("tool-event", onToolEvent);
   emitter.on("agent-retry", onAgentRetry);
+  emitter.on("stream-restart", onStreamRestart);
   emitter.on("round-complete", onRoundComplete);
   emitter.on("round-paused", onRoundPaused);
   emitter.on("round-resumed", onRoundResumed);
@@ -462,6 +464,7 @@ router.get("/discussions/:runId/stream", asyncRoute(async (req, res, next) => {
     emitter.off("coordinator-token", onCoordinatorToken);
     emitter.off("tool-event", onToolEvent);
     emitter.off("agent-retry", onAgentRetry);
+    emitter.off("stream-restart", onStreamRestart);
     emitter.off("round-complete", onRoundComplete);
     emitter.off("round-paused", onRoundPaused);
     emitter.off("round-resumed", onRoundResumed);

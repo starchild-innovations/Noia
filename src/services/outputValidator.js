@@ -23,9 +23,18 @@ const FINAL_REQUIRED_SECTIONS = [
   "10. Safety Note / Disclaimer"
 ];
 
+// A text field from a request: missing is empty, anything that is not text is refused.
+function textField(value, label) {
+  if (value === undefined || value === null) return "";
+  if (typeof value !== "string") throw new AppError(`${label} must be text.`, 400);
+  return value.trim();
+}
+
+const NOT_WRITTEN = "Not written: the reply was cut off before this section.";
+
 function validateDiscussionRequest(payload) {
-  const topic = (payload.topic || "").trim();
-  const title = (payload.title || "").trim();
+  const topic = textField(payload.topic, "Topic");
+  const title = textField(payload.title, "Title");
   const rounds = Number(payload.rounds || 4);
 
   if (!topic) {
@@ -41,11 +50,23 @@ function validateDiscussionRequest(payload) {
     if (payload.stages.length !== rounds) {
       throw new AppError(`Stages array length (${payload.stages.length}) must equal rounds (${rounds}).`, 400);
     }
-    stages = payload.stages.map((s, i) => ({
-      name: (s.name || "").trim() || (i === rounds - 1 ? "final-synthesis" : `stage-${i + 1}`),
-      instruction: (s.instruction || "").trim()
-    }));
+    stages = payload.stages.map((s, i) => {
+      if (!s || typeof s !== "object") {
+        throw new AppError(`Stage ${i + 1} must be an object with a name and an instruction.`, 400);
+      }
+      return {
+        name: textField(s.name, `The name of stage ${i + 1}`) || (i === rounds - 1 ? "final-synthesis" : `stage-${i + 1}`),
+        instruction: textField(s.instruction, `The instruction of stage ${i + 1}`)
+      };
+    });
   }
+
+  const settings = payload.settings || {};
+  if (typeof settings !== "object" || Array.isArray(settings)) {
+    throw new AppError("Settings must be an object.", 400);
+  }
+  textField(settings.model, "The model setting");
+  textField(settings.reasoningEffort, "The reasoning effort setting");
 
   return {
     topic,
@@ -55,7 +76,9 @@ function validateDiscussionRequest(payload) {
   };
 }
 
-function ensureAgentResponseStructure(text) {
+// `cutOff` is the reason when the reply stopped before it was finished: the
+// sections it never reached are then named as not written, not as left out.
+function ensureAgentResponseStructure(text, cutOff = null) {
   const source = (text || "").trim();
 
   if (!source) {
@@ -70,11 +93,11 @@ function ensureAgentResponseStructure(text) {
     return source;
   }
 
-  const fills = missing.map((section) => `${section}\nNot explicitly provided.`).join("\n\n");
+  const fills = missing.map((section) => `${section}\n${cutOff ? NOT_WRITTEN : "Not explicitly provided."}`).join("\n\n");
   return `${source}\n\n${fills}`;
 }
 
-function ensureFinalReportStructure(text, topic) {
+function ensureFinalReportStructure(text, topic, cutOff = null) {
   const source = (text || "").trim();
   const existing = source ? source.split(/\r?\n/).join("\n") : "";
 
@@ -93,7 +116,7 @@ function ensureFinalReportStructure(text, topic) {
     return existing;
   }
 
-  const appended = missing.map((section) => `${section}\nNot provided.`).join("\n\n");
+  const appended = missing.map((section) => `${section}\n${cutOff ? NOT_WRITTEN : "Not provided."}`).join("\n\n");
   return `${existing}\n\n${appended}`;
 }
 
