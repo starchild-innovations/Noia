@@ -3,7 +3,7 @@ const { randomUUID } = require("crypto");
 const { config } = require("../config");
 const { createStore } = require("../storage/index");
 const { createLLMService, createLLMServiceForProvider } = require("../services/llmFactory");
-const { validateDiscussionRequest } = require("../services/outputValidator");
+const { validateDiscussionRequest, textField } = require("../services/outputValidator");
 const { AppError } = require("../utils/errors");
 const { DiscussionOrchestrator } = require("../orchestrator/discussionOrchestrator");
 const { AGENTS, getAgent, addAgent, removeAgent, DEFAULT_AGENTS } = require("../agents/registry");
@@ -540,7 +540,9 @@ router.put("/agents/:agentId/memory", requireAdminIfAuth, async (req, res, next)
   try {
     validatePathParam(req.params.agentId);
     await assertAgentExists(req.params.agentId);
-    const memory = typeof req.body.memory === "string" ? req.body.memory : "";
+    // A missing or non-text memory would empty it: refuse, and leave it as it is.
+    if (typeof req.body.memory !== "string") throw new AppError("Memory must be text.", 400);
+    const memory = req.body.memory;
     await snapshotService.createSnapshot(req.params.agentId, { label: "pre-edit" });
     await store.writeAgentMemory(req.params.agentId, memory);
     // The edit is saved. Index it for recall without making the user wait; until
@@ -606,7 +608,7 @@ router.get("/agents/:agentId/config", async (req, res, next) => {
 
 router.post("/agents", requireAdminIfAuth, async (req, res, next) => {
   try {
-    const name = (req.body.name || "").trim();
+    const name = textField(req.body.name, "Agent name");
     if (!name) throw new AppError("Agent name is required.", 400);
 
     const agentId = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -665,7 +667,8 @@ router.put("/agents/:agentId/config", requireAdminIfAuth, async (req, res, next)
     validatePathParam(req.params.agentId);
     const agentId = req.params.agentId;
     await assertAgentExists(agentId);
-    const model = typeof req.body.model === "string" ? req.body.model.trim() : "";
+    // Empty or missing clears the override; anything that is not text is refused.
+    const model = textField(req.body.model, "Model");
     const agentConfig = model ? { model } : {};
     await store.saveAgentConfig(agentId, agentConfig);
     res.json({ ok: true, config: agentConfig });
@@ -794,7 +797,7 @@ router.post("/runs/:runId/annotations", async (req, res, next) => {
   try {
     validatePathParam(req.params.runId);
     assertRunOwner(await store.loadRun(req.params.runId), req);
-    const text = (req.body.text || "").trim();
+    const text = textField(req.body.text, "Annotation text");
     if (!text) throw new AppError("Annotation text is required.", 400);
 
     const round = req.body.round;
@@ -880,7 +883,7 @@ router.get("/templates", async (req, res, next) => {
 
 router.post("/templates", async (req, res, next) => {
   try {
-    const name = (req.body.name || "").trim();
+    const name = textField(req.body.name, "Template name");
     if (!name) throw new AppError("Template name is required.", 400);
     const template = await store.saveTemplate({
       name,

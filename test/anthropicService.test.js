@@ -87,6 +87,34 @@ describe("Anthropic calls: failure reason, stream timeout, cancel", () => {
     assert.ok(Date.now() - started < 3000);
   });
 
+  it("a large output ceiling does not break calls that are not streamed", async () => {
+    const http = require("node:http");
+    const bodies = [];
+    const stub = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (d) => { raw += d; });
+      req.on("end", () => {
+        bodies.push(JSON.parse(raw));
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ id: "msg_1", type: "message", role: "assistant", model: "claude-sonnet-5-5", stop_reason: "end_turn",
+          content: [{ type: "text", text: "A title" }], usage: { input_tokens: 5, output_tokens: 2 } }));
+      });
+    });
+    await new Promise((resolve) => stub.listen(0, "127.0.0.1", resolve));
+    const saved = process.env.ANTHROPIC_BASE_URL;
+    process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${stub.address().port}`;
+    try {
+      const service = serviceWith({ maxOutputTokens: 64000, retries: 0 });
+      const result = await service.generate({ systemPrompt: "s", userPrompt: "u" });
+      assert.equal(result.text, "A title");
+      assert.equal(bodies[0].max_tokens, 64000);
+      assert.equal(bodies[0].stream, undefined);
+    } finally {
+      if (saved === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = saved;
+      await new Promise((resolve) => stub.close(resolve));
+    }
+  });
+
   it("cancelling stops the call in flight and is not retried", async () => {
     const service = serviceWith({ retries: 2 });
     const record = { calls: 0 };

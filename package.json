@@ -4,7 +4,7 @@
   "description": "Local-first multi-agent scientific discussion lab",
   "main": "server.js",
   "engines": {
-    "node": ">=22"
+    "node": "^22.13.0 || >=24"
   },
   "scripts": {
     "start": "node server.js",

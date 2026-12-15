@@ -19,6 +19,7 @@ const { setPaused } = require("./runManager");
 const { indexAgentMemory, recallMemory } = require("../services/memoryIndex");
 const { cleanSources, mergeSources } = require("../utils/sources");
 const { markCutOff, cutOffReplies } = require("../utils/cutOff");
+const { LONG_PROMPT_TOKENS } = require("../services/costCalculator");
 
 // Hands the run's cancel signal to every model call a service makes, so a
 // cancelled run stops the request in flight instead of waiting for it.
@@ -598,7 +599,10 @@ class DiscussionOrchestrator {
         if (!newLines) throw new Error("the model returned nothing to save");
         if (result.cutOff) {
           // Keep the finished lines; half a line would stay in the memory for good.
-          newLines = newLines.split(/\r?\n/).slice(0, -1).join("\n").trim();
+          const kept = newLines.split(/\r?\n/).slice(0, -1);
+          // A heading left with nothing under it goes too.
+          while (kept.length && /^\s*(?:#.*)?$/.test(kept[kept.length - 1])) kept.pop();
+          newLines = kept.join("\n").trim();
           if (!newLines) throw new Error(`${result.cutOff}, with no finished line to save`);
         }
 
@@ -685,6 +689,11 @@ function accumulateUsage(totals, usage) {
   totals.input_tokens += usage.input_tokens || 0;
   totals.output_tokens += usage.output_tokens || 0;
   totals.total_tokens += usage.total_tokens || 0;
+  // Some models charge more for a call whose prompt is over LONG_PROMPT_TOKENS.
+  if ((usage.input_tokens || 0) > LONG_PROMPT_TOKENS) {
+    totals.long_input_tokens = (totals.long_input_tokens || 0) + usage.input_tokens;
+    totals.long_output_tokens = (totals.long_output_tokens || 0) + (usage.output_tokens || 0);
+  }
 }
 
 function resolveStage(round, totalRounds, customStages) {

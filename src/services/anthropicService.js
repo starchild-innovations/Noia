@@ -20,7 +20,13 @@ function assertNotRefused(response) {
 class AnthropicService {
   constructor(config) {
     this.config = config;
-    this.client = config.apiKey ? new Anthropic({ apiKey: config.apiKey }) : null;
+    // Without a timeout of its own, the SDK refuses a non-streamed request whose
+    // max_tokens could take over 10 minutes ("Streaming is required..."), so a large
+    // ANTHROPIC_MAX_OUTPUT_TOKENS broke titles, memory updates and reports. The app's
+    // own timeout (timeoutMs) still decides; this one is only at least as long.
+    this.client = config.apiKey
+      ? new Anthropic({ apiKey: config.apiKey, timeout: Math.max(600000, Number(config.timeoutMs) || 0) })
+      : null;
   }
 
   assertReady() {

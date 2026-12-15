@@ -14,7 +14,7 @@ const PRICING = {
   // Anthropic
   "claude-opus-5-5": { input: 4.00, output: 20.00 },
   "claude-sonnet-5-5": { input: 2.00, output: 10.00 },
-  // Haiku 5.5: prompts up to 100K tokens; above that $0.50 / $2.50.
+  // Haiku 5.5: prompts up to 100K tokens; longer ones in LONG_PROMPT_PRICING.
   "claude-haiku-5-5": { input: 0.10, output: 0.50 },
   "claude-sonnet-5": { input: 2.00, output: 10.00 },
   "claude-fable-5-2": { input: 8.00, output: 40.00 },
@@ -42,25 +42,44 @@ const PRICING = {
   "text-embedding-3-large": { input: 0.13, output: 0 }
 };
 
-function getModelPricing(model) {
+// The price of a call whose prompt is over LONG_PROMPT_TOKENS, for models that charge more for one.
+const LONG_PROMPT_PRICING = {
+  "claude-haiku-5-5": { input: 0.50, output: 2.50 }
+};
+
+function pricingKey(model) {
   if (!model) return null;
   const key = model.toLowerCase();
-  if (PRICING[key]) return PRICING[key];
+  if (PRICING[key]) return key;
 
   // Fuzzy prefix match: "gpt-4.1-mini-2025-04-14" → "gpt-4.1-mini"
   const keys = Object.keys(PRICING).sort((a, b) => b.length - a.length);
   for (const prefix of keys) {
-    if (key.startsWith(prefix)) return PRICING[prefix];
+    if (key.startsWith(prefix)) return prefix;
   }
   return null;
 }
+
+function getModelPricing(model) {
+  const key = pricingKey(model);
+  return key ? PRICING[key] : null;
+}
+
+// A call whose prompt is longer than this is counted in long_input_tokens /
+// long_output_tokens as well, for models with a higher price for long prompts.
+const LONG_PROMPT_TOKENS = 100_000;
 
 function calculateCost(model, usage) {
   const pricing = getModelPricing(model);
   if (!pricing || !usage) return { inputCost: 0, outputCost: 0, totalCost: 0 };
 
-  const inputCost = ((usage.input_tokens || 0) / 1_000_000) * pricing.input;
-  const outputCost = ((usage.output_tokens || 0) / 1_000_000) * pricing.output;
+  const input = usage.input_tokens || 0;
+  const output = usage.output_tokens || 0;
+  const long = LONG_PROMPT_PRICING[pricingKey(model)];
+  const longIn = long ? Math.min(usage.long_input_tokens || 0, input) : 0;
+  const longOut = long ? Math.min(usage.long_output_tokens || 0, output) : 0;
+  const inputCost = ((input - longIn) * pricing.input + (long ? longIn * long.input : 0)) / 1_000_000;
+  const outputCost = ((output - longOut) * pricing.output + (long ? longOut * long.output : 0)) / 1_000_000;
   return {
     inputCost: Math.round(inputCost * 1_000_000) / 1_000_000,
     outputCost: Math.round(outputCost * 1_000_000) / 1_000_000,
@@ -119,4 +138,4 @@ function formatCost(cost) {
   return `~$${cost.toFixed(2)}`;
 }
 
-module.exports = { PRICING, getModelPricing, calculateCost, estimateRunCost, formatCost };
+module.exports = { PRICING, LONG_PROMPT_TOKENS, getModelPricing, calculateCost, estimateRunCost, formatCost };

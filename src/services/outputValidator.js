@@ -155,6 +155,7 @@ function buildFallbackFinalReport(topic) {
 }
 
 module.exports = {
+  textField,
   validateDiscussionRequest,
   ensureAgentResponseStructure,
   ensureFinalReportStructure,

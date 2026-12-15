@@ -262,6 +262,11 @@ describe("Agent memory and cut-off replies", () => {
     assert.match(outcome.message, /^Agent memories updated\. An unfinished last line was left out for /);
   });
 
+  it("drops a heading that the cut left with nothing under it", async () => {
+    const { stored } = await memoryAfter("- A whole line.\n## Position\n- Half a li");
+    assert.equal(stored, "# Memory\n\n- An older fact.\n\n## Session: run-1\n- A whole line.\n");
+  });
+
   it("saves nothing when no line was finished, and says so", async () => {
     const { stored, outcome } = await memoryAfter("- Half a li");
     assert.equal(stored, undefined);
@@ -322,5 +327,36 @@ describe("POST /api/discussions with fields that are not text", () => {
     const res = await call("POST", "/api/discussions", { topic: 123 });
     assert.equal(res.status, 400);
     assert.equal(res.body.error, "Topic must be text.");
+  });
+});
+
+describe("Other API fields that are not text", () => {
+  it("a memory that is missing or not text is refused, and the memory is kept", async () => {
+    const id = "skeptical-reviewer";
+    assert.equal((await call("PUT", `/api/agents/${id}/memory`, { memory: "# Memory\n\n- Kept.\n" })).status, 200);
+    for (const body of [{ memory: 123 }, {}, { memory: null }, { memory: ["x"] }]) {
+      const res = await call("PUT", `/api/agents/${id}/memory`, body);
+      assert.equal(res.status, 400, JSON.stringify(body));
+      assert.equal(res.body.error, "Memory must be text.");
+    }
+    assert.equal((await call("GET", `/api/agents/${id}/memory`)).body.memory, "# Memory\n\n- Kept.\n");
+  });
+
+  it("annotations, templates, agents and the model setting answer 400, not 500", async () => {
+    const { run } = await runIt();
+    for (const [method, url, body, message] of [
+      ["POST", `/api/runs/${run.id}/annotations`, { text: {} }, "Annotation text must be text."],
+      ["POST", "/api/templates", { name: ["x"] }, "Template name must be text."],
+      ["POST", "/api/agents", { name: 42 }, "Agent name must be text."],
+      ["PUT", "/api/agents/skeptical-reviewer/config", { model: 7 }, "Model must be text."]
+    ]) {
+      const res = await call(method, url, body);
+      assert.equal(res.status, 400, url);
+      assert.equal(res.body.error, message, url);
+    }
+    // Text still works, and an empty model still clears the override.
+    assert.equal((await call("PUT", "/api/agents/skeptical-reviewer/config", { model: "m-1" })).body.config.model, "m-1");
+    assert.deepEqual((await call("PUT", "/api/agents/skeptical-reviewer/config", { model: "" })).body.config, {});
+    assert.equal((await call("POST", `/api/runs/${run.id}/annotations`, { text: "A note" })).status < 300, true);
   });
 });

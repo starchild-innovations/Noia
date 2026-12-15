@@ -6,7 +6,7 @@ Multi-agent AI discussion platform for scientific research. Three specialized ag
 
 ## Quick Start
 
-Needs Node.js 22 or later and an OpenAI or Anthropic API key (set `LLM_PROVIDER=anthropic` for Anthropic).
+Needs Node.js 22.13 or later (Node 23 is not supported by the build and test tools; 24 works) and an OpenAI or Anthropic API key (set `LLM_PROVIDER=anthropic` for Anthropic).
 
 ```bash
 # 1. Get the code and install dependencies
@@ -245,7 +245,7 @@ To report a security problem, follow the [security policy](https://github.com/st
 
 **File (default):** JSON files in `data/` directory. Write-through locking prevents race conditions. Good for development and small deployments.
 
-**SQLite:** Set `STORAGE_BACKEND=sqlite`. WAL mode enabled. Better for concurrent access and 1000+ runs. Migrate existing data:
+**SQLite:** Set `STORAGE_BACKEND=sqlite`. Its driver (better-sqlite3, installed when it can be) supports Node.js up to 25. WAL mode enabled. Better for concurrent access and 1000+ runs. Migrate existing data:
 
 ```bash
 node scripts/migrate-to-sqlite.js

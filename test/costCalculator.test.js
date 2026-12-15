@@ -2,6 +2,35 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { getModelPricing, calculateCost, estimateRunCost, formatCost } = require("../src/services/costCalculator");
 
+describe("Haiku 5.5 prompts over 100K tokens", () => {
+  it("are charged at $0.50 / $2.50; shorter ones at $0.10 / $0.50", () => {
+    const short = calculateCost("claude-haiku-5-5", { input_tokens: 1_000_000, output_tokens: 1_000_000 });
+    assert.equal(short.totalCost, 0.6);
+    const mixed = calculateCost("claude-haiku-5-5", {
+      input_tokens: 1_200_000, output_tokens: 20_000, long_input_tokens: 200_000, long_output_tokens: 10_000
+    });
+    assert.equal(mixed.inputCost, 0.2);   // 1M at $0.10, 200K at $0.50
+    assert.equal(mixed.outputCost, 0.03); // 10K at $0.50, 10K at $2.50
+    // Other models have one price whatever the prompt length.
+    assert.equal(calculateCost("claude-sonnet-5-5", { input_tokens: 200_000, output_tokens: 0, long_input_tokens: 200_000 }).totalCost, 0.4);
+  });
+
+  it("a run counts the calls with a long prompt separately", async () => {
+    const { DiscussionOrchestrator } = require("../src/orchestrator/discussionOrchestrator");
+    const usage = { input_tokens: 150_000, output_tokens: 100, total_tokens: 150_100 };
+    const orchestrator = new DiscussionOrchestrator({
+      store: { async updateAgentMemory(id, change) { change(""); } },
+      openaiService: { generate: async () => ({ text: "- A line.", usage }) },
+      defaultModel: "claude-haiku-5-5"
+    });
+    const run = { id: "run-1", topic: "t", metadata: { tokenUsage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 } },
+      roundMessages: [{ round: 1, messages: [{ agentId: "skeptical-reviewer", content: "x" }] }] };
+    await orchestrator.updateAgentMemories(run, { "skeptical-reviewer": { memory: "" } }, {});
+    assert.equal(run.metadata.tokenUsage.long_input_tokens, 150_000);
+    assert.equal(run.metadata.tokenUsage.long_output_tokens, 100);
+  });
+});
+
 describe("getModelPricing", () => {
   it("returns pricing for exact model match", () => {
     const pricing = getModelPricing("gpt-4.1-mini");
