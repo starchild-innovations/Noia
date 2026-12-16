@@ -37,18 +37,60 @@ export const PRICING = {
   "claude-3-opus-20240229": { input: 15.00, output: 75.00 }
 };
 
+// The price of a call whose prompt is over LONG_PROMPT_TOKENS, for models that
+// charge more for it. Kept the same as src/services/costCalculator.js.
+export const LONG_PROMPT_PRICING = {
+  "claude-haiku-5-5": { input: 0.50, output: 2.50 }
+};
+export const LONG_PROMPT_TOKENS = 100000;
+
 export function clientCalculateCost(model, usage) {
   if (!model || !usage) return 0;
   const key = model.toLowerCase();
   let pricing = PRICING[key];
+  let pricingId = pricing ? key : null;
   if (!pricing) {
     const keys = Object.keys(PRICING).sort((a, b) => b.length - a.length);
     for (const prefix of keys) {
-      if (key.startsWith(prefix)) { pricing = PRICING[prefix]; break; }
+      if (key.startsWith(prefix)) { pricing = PRICING[prefix]; pricingId = prefix; break; }
     }
   }
   if (!pricing) return 0;
-  return ((usage.input_tokens || 0) / 1e6) * pricing.input + ((usage.output_tokens || 0) / 1e6) * pricing.output;
+  const input = usage.input_tokens || 0;
+  const output = usage.output_tokens || 0;
+  const long = LONG_PROMPT_PRICING[pricingId];
+  const longIn = long ? Math.min(usage.long_input_tokens || 0, input) : 0;
+  const longOut = long ? Math.min(usage.long_output_tokens || 0, output) : 0;
+  return ((input - longIn) * pricing.input + (long ? longIn * long.input : 0)) / 1e6
+    + ((output - longOut) * pricing.output + (long ? longOut * long.output : 0)) / 1e6;
+}
+
+// Adds one call's usage to a running total, counting a long prompt the same
+// way the server does (src/orchestrator/discussionOrchestrator.js).
+export function addUsage(totals, usage) {
+  const out = {
+    input_tokens: (totals.input_tokens || 0) + (usage.input_tokens || 0),
+    output_tokens: (totals.output_tokens || 0) + (usage.output_tokens || 0),
+    total_tokens: (totals.total_tokens || 0) + (usage.total_tokens || 0),
+    long_input_tokens: totals.long_input_tokens || 0,
+    long_output_tokens: totals.long_output_tokens || 0
+  };
+  if ((usage.input_tokens || 0) > LONG_PROMPT_TOKENS) {
+    out.long_input_tokens += usage.input_tokens;
+    out.long_output_tokens += usage.output_tokens || 0;
+  }
+  return out;
+}
+
+// A run total from the server, with the long-prompt counts kept.
+export function usageTotals(usage) {
+  return {
+    input_tokens: usage.input_tokens || 0,
+    output_tokens: usage.output_tokens || 0,
+    total_tokens: usage.total_tokens || 0,
+    long_input_tokens: usage.long_input_tokens || 0,
+    long_output_tokens: usage.long_output_tokens || 0
+  };
 }
 
 export function formatCost(cost) {

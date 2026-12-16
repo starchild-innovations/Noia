@@ -5,6 +5,7 @@ import {
   sseResearchSources, statusText, historyRuns
 } from "../stores.js";
 import { api } from "./api.js";
+import { addUsage, usageTotals } from "./costs.js";
 import { addToast } from "./toastManager.js";
 
 let eventSource = null;
@@ -122,11 +123,7 @@ export function connectSSE(runId) {
         return updated;
       });
       if (data.tokenUsage) {
-        liveTokens.update((t) => ({
-          input_tokens: t.input_tokens + (data.tokenUsage.input_tokens || 0),
-          output_tokens: t.output_tokens + (data.tokenUsage.output_tokens || 0),
-          total_tokens: t.total_tokens + (data.tokenUsage.total_tokens || 0)
-        }));
+        liveTokens.update((t) => addUsage(t, data.tokenUsage));
       }
       if (data.model) currentModel.set(data.model);
     } catch { /* ignore */ }
@@ -159,11 +156,7 @@ export function connectSSE(runId) {
       const data = JSON.parse(e.data);
       sseFinalReport.set(data.report || "");
       if (data.tokenUsage) {
-        liveTokens.set({
-          input_tokens: data.tokenUsage.input_tokens || 0,
-          output_tokens: data.tokenUsage.output_tokens || 0,
-          total_tokens: data.tokenUsage.total_tokens || 0
-        });
+        liveTokens.set(usageTotals(data.tokenUsage));
       }
     } catch { /* ignore */ }
   });
@@ -233,11 +226,7 @@ export function connectSSE(runId) {
     try {
       const data = JSON.parse(e.data);
       if (data.tokenUsage) {
-        liveTokens.set({
-          input_tokens: data.tokenUsage.input_tokens || 0,
-          output_tokens: data.tokenUsage.output_tokens || 0,
-          total_tokens: data.tokenUsage.total_tokens || 0
-        });
+        liveTokens.set(usageTotals(data.tokenUsage));
       }
       // Fetch full run to replace SSE-accumulated state
       const result = await api.getRun(runId);

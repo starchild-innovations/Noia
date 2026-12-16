@@ -173,6 +173,36 @@ describe("Mythos models are priced like the matching Fable", () => {
   });
 });
 
+describe("the page's cost for long prompts", () => {
+  it("matches the server's cost when a Haiku 5.5 prompt is over 100K tokens", async () => {
+    const { calculateCost } = require("../src/services/costCalculator");
+    const { clientCalculateCost, addUsage, usageTotals, LONG_PROMPT_PRICING } = await import("../client/lib/costs.js");
+    const calls = [
+      { input_tokens: 150_000, output_tokens: 2_000, total_tokens: 152_000 },
+      { input_tokens: 20_000, output_tokens: 1_000, total_tokens: 21_000 }
+    ];
+    let live = { input_tokens: 0, output_tokens: 0, total_tokens: 0 };
+    for (const u of calls) live = addUsage(live, u);
+    assert.equal(live.long_input_tokens, 150_000);
+    assert.equal(live.long_output_tokens, 2_000);
+    const server = calculateCost("claude-haiku-5-5", live).totalCost;
+    // 150K x $0.50 + 2K x $2.50 + 20K x $0.10 + 1K x $0.50, per million.
+    assert.equal(server, 0.0825);
+    assert.ok(Math.abs(clientCalculateCost("claude-haiku-5-5", live) - server) < 1e-9);
+    assert.ok(Math.abs(clientCalculateCost("claude-haiku-5-5", usageTotals(live)) - server) < 1e-9);
+    // Short prompts and other models are unchanged.
+    assert.ok(Math.abs(clientCalculateCost("claude-haiku-5-5", calls[1]) - 0.0025) < 1e-9);
+    assert.ok(Math.abs(clientCalculateCost("claude-sonnet-5-5", live) - calculateCost("claude-sonnet-5-5", live).totalCost) < 1e-9);
+
+    const { LONG_PROMPT_PRICING: serverLong, LONG_PROMPT_TOKENS: serverTokens } = require("../src/services/costCalculator");
+    const { LONG_PROMPT_TOKENS } = await import("../client/lib/costs.js");
+    assert.deepEqual(LONG_PROMPT_PRICING, serverLong);
+    assert.equal(LONG_PROMPT_TOKENS, serverTokens);
+    const fallback = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "app.js"), "utf8");
+    assert.match(fallback, /"claude-haiku-5-5": \{ input: 0\.50, output: 2\.50 \}/);
+  });
+});
+
 describe("compareCostLabel (the cost line in the comparison view)", () => {
   it("never throws, whatever the server sent", async () => {
     const { compareCostLabel, formatCost } = await import("../client/lib/costs.js");

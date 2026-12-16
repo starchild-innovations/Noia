@@ -885,12 +885,21 @@ router.post("/templates", async (req, res, next) => {
   try {
     const name = textField(req.body.name, "Template name");
     if (!name) throw new AppError("Template name is required.", 400);
+    const topic = textField(req.body.topic, "Template topic");
+    const rounds = req.body.rounds === undefined || req.body.rounds === null ? 4 : req.body.rounds;
+    if (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < 2 || rounds > 8) {
+      throw new AppError("Rounds must be an integer between 2 and 8.", 400);
+    }
+    const stages = req.body.stages || null;
+    if (stages !== null && !Array.isArray(stages)) throw new AppError("Stages must be a list.", 400);
+    const settings = req.body.settings || {};
+    if (typeof settings !== "object" || Array.isArray(settings)) throw new AppError("Settings must be an object.", 400);
     const template = await store.saveTemplate({
       name,
-      topic: req.body.topic || "",
-      rounds: req.body.rounds || 4,
-      stages: req.body.stages || null,
-      settings: req.body.settings || {},
+      topic,
+      rounds,
+      stages,
+      settings,
       userId: req.user ? req.user.id : null,
       shared: req.body.shared === true
     });

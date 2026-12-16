@@ -347,6 +347,11 @@ describe("Other API fields that are not text", () => {
     for (const [method, url, body, message] of [
       ["POST", `/api/runs/${run.id}/annotations`, { text: {} }, "Annotation text must be text."],
       ["POST", "/api/templates", { name: ["x"] }, "Template name must be text."],
+      ["POST", "/api/templates", { name: "T", topic: {} }, "Template topic must be text."],
+      ["POST", "/api/templates", { name: "T", rounds: "lots" }, "Rounds must be an integer between 2 and 8."],
+      ["POST", "/api/templates", { name: "T", rounds: 12 }, "Rounds must be an integer between 2 and 8."],
+      ["POST", "/api/templates", { name: "T", stages: "debate" }, "Stages must be a list."],
+      ["POST", "/api/templates", { name: "T", settings: "on" }, "Settings must be an object."],
       ["POST", "/api/agents", { name: 42 }, "Agent name must be text."],
       ["PUT", "/api/agents/skeptical-reviewer/config", { model: 7 }, "Model must be text."]
     ]) {
@@ -358,5 +363,13 @@ describe("Other API fields that are not text", () => {
     assert.equal((await call("PUT", "/api/agents/skeptical-reviewer/config", { model: "m-1" })).body.config.model, "m-1");
     assert.deepEqual((await call("PUT", "/api/agents/skeptical-reviewer/config", { model: "" })).body.config, {});
     assert.equal((await call("POST", `/api/runs/${run.id}/annotations`, { text: "A note" })).status < 300, true);
+    // What both pages send still saves.
+    const saved = await call("POST", "/api/templates", {
+      name: "Weekly", topic: "A topic", rounds: 3, stages: null,
+      settings: { autoMemory: true, webSearch: false, interactive: false }
+    });
+    assert.equal(saved.status, 201);
+    assert.equal(saved.body.template.rounds, 3);
+    assert.equal((await call("POST", "/api/templates", { name: "Bare" })).body.template.rounds, 4);
   });
 });

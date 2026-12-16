@@ -138,4 +138,4 @@ function formatCost(cost) {
   return `~$${cost.toFixed(2)}`;
 }
 
-module.exports = { PRICING, LONG_PROMPT_TOKENS, getModelPricing, calculateCost, estimateRunCost, formatCost };
+module.exports = { PRICING, LONG_PROMPT_PRICING, LONG_PROMPT_TOKENS, getModelPricing, calculateCost, estimateRunCost, formatCost };
