@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { getModelPricing, calculateCost, estimateRunCost, formatCost } = require("../src/services/costCalculator");
+const { getModelPricing, calculateCost, calculateRunCost, splitUsageByModel, estimateRunCost, formatCost } = require("../src/services/costCalculator");
 
 describe("Haiku 5.5 prompts over 100K tokens", () => {
   it("are charged at $0.50 / $2.50; shorter ones at $0.10 / $0.50", () => {
@@ -200,6 +200,40 @@ describe("the page's cost for long prompts", () => {
     assert.equal(LONG_PROMPT_TOKENS, serverTokens);
     const fallback = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "app.js"), "utf8");
     assert.match(fallback, /"claude-haiku-5-5": \{ input: 0\.50, output: 2\.50 \}/);
+  });
+});
+
+describe("a run where an agent used its own model", () => {
+  const usage = { input_tokens: 3_000_000, output_tokens: 3_000_000, total_tokens: 6_000_000 };
+  const modelUsage = { "gpt-5.4": { input_tokens: 1_000_000, output_tokens: 1_000_000, total_tokens: 2_000_000 } };
+
+  it("costs that agent's calls at its own model's price, and the rest at the run's", () => {
+    // 2M in / 2M out at gpt-4.1-mini (0.40 / 1.60) plus 1M / 1M at gpt-5.4 (2.50 / 15.00).
+    const cost = calculateRunCost("gpt-4.1-mini", usage, modelUsage);
+    assert.equal(cost.totalCost, 0.8 + 3.2 + 2.5 + 15);
+    assert.deepEqual(splitUsageByModel("gpt-4.1-mini", usage, modelUsage).map(([m, u]) => [m, u.total_tokens]),
+      [["gpt-4.1-mini", 4_000_000], ["gpt-5.4", 2_000_000]]);
+  });
+
+  it("a run saved before per-model usage existed costs as before", () => {
+    assert.deepEqual(calculateRunCost("gpt-4.1-mini", usage, undefined), calculateCost("gpt-4.1-mini", usage));
+    assert.deepEqual(calculateRunCost("gpt-4.1-mini", usage, {}), calculateCost("gpt-4.1-mini", usage));
+  });
+
+  it("the Markdown and HTML exports show that cost", () => {
+    const { buildMarkdownExport, buildHtmlExport } = require("../src/services/exportBuilder");
+    const run = { id: "r1", topic: "t", title: "T", roundMessages: [], finalReport: "", metadata: { model: "gpt-4.1-mini", tokenUsage: usage, modelUsage } };
+    assert.match(buildMarkdownExport(run), /\*\*Cost:\*\* ~\$21\.50/);
+    assert.match(buildHtmlExport(run), /<strong>Cost:<\/strong> ~\$21\.50/);
+  });
+
+  it("the page works it out the same way (client and fallback page)", async () => {
+    const { clientRunCost } = await import("../client/lib/costs.js");
+    assert.ok(Math.abs(clientRunCost("gpt-4.1-mini", usage, modelUsage) - 21.5) < 1e-9);
+    assert.ok(Math.abs(clientRunCost("gpt-4.1-mini", usage, undefined) - 6) < 1e-9);
+    const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "app.js"), "utf8");
+    assert.match(app, /displayTokens\(usage, run\.metadata\.model, run\.metadata\.modelUsage\)/);
+    assert.match(app, /const cost = clientRunCost\(costModel, usage, modelUsage\);/);
   });
 });
 

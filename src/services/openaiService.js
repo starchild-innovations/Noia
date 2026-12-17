@@ -39,7 +39,9 @@ function noTextError(cutOff, fallback) {
 class OpenAIService {
   constructor(config) {
     this.config = config;
-    this.client = config.apiKey ? new OpenAI({ apiKey: config.apiKey }) : null;
+    // maxRetries 0: the SDK's own retries (2 by default) multiplied ours, so a
+    // failing call was sent up to 3x more often than "after N tries" said.
+    this.client = config.apiKey ? new OpenAI({ apiKey: config.apiKey, maxRetries: 0 }) : null;
   }
 
   assertReady() {
@@ -88,12 +90,12 @@ class OpenAIService {
         const cutOff = openaiCutOff(response);
 
         if (response.output_text && response.output_text.trim()) {
-          return { text: response.output_text.trim(), usage, sources, cutOff };
+          return { text: response.output_text.trim(), usage, sources, cutOff, model };
         }
 
         const content = extractOutputText(response);
         if (content) {
-          return { text: content, usage, sources, cutOff };
+          return { text: content, usage, sources, cutOff, model };
         }
 
         throw noTextError(cutOff, "OpenAI response did not include output text.");
@@ -196,7 +198,7 @@ class OpenAIService {
         }
 
         const sources = extractWebSources(finalResponse);
-        return { text: fullText.trim(), usage, sources, cutOff };
+        return { text: fullText.trim(), usage, sources, cutOff, model };
       } catch (error) {
         timeout.clear();
         if (signal && signal.aborted) throw new RunCancelledError();

@@ -1,4 +1,4 @@
-const { calculateCost, formatCost } = require("./costCalculator");
+const { calculateRunCost, formatCost } = require("./costCalculator");
 const { cleanSources } = require("../utils/sources");
 const { describeCutOffs } = require("../utils/cutOff");
 
@@ -16,7 +16,7 @@ function buildMarkdownExport(run) {
 
   const usage = run.metadata && run.metadata.tokenUsage;
   if (usage && usage.total_tokens > 0) {
-    const cost = calculateCost((run.metadata && run.metadata.model) || "", usage);
+    const cost = calculateRunCost((run.metadata && run.metadata.model) || "", usage, run.metadata && run.metadata.modelUsage);
     const costStr = cost.totalCost > 0 ? ` | **Cost:** ${formatCost(cost.totalCost)}` : "";
     lines.push(`**Tokens:** ${usage.total_tokens} total (${usage.input_tokens} in / ${usage.output_tokens} out)${costStr}  `);
   }
@@ -81,7 +81,7 @@ function buildHtmlExport(run) {
   const usage = run.metadata && run.metadata.tokenUsage;
   let tokenLine = "";
   if (usage && usage.total_tokens > 0) {
-    const cost = calculateCost((run.metadata && run.metadata.model) || "", usage);
+    const cost = calculateRunCost((run.metadata && run.metadata.model) || "", usage, run.metadata && run.metadata.modelUsage);
     const costStr = cost.totalCost > 0 ? ` | <strong>Cost:</strong> ${formatCost(cost.totalCost)}` : "";
     tokenLine = `<p><strong>Tokens:</strong> ${usage.total_tokens} total (${usage.input_tokens} in / ${usage.output_tokens} out)${costStr}</p>`;
   }

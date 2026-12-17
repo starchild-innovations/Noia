@@ -131,7 +131,48 @@ describe("DiscussionOrchestrator", () => {
     assert.ok(responses.length > 0);
     for (const r of responses) {
       assert.match(r.content, /^No reply: this agent could not reach the model/);
+      // Not a transient error, so the agent did not repeat it and does not say so.
+      assert.doesNotMatch(r.content, /repeated/);
       assert.doesNotMatch(r.content, /Not provided/);
+    }
+  });
+
+  it("counts an agent's calls on its own model under that model", async () => {
+    const { getScientistAgentIds } = require("../src/agents/registry");
+    const special = getScientistAgentIds()[0];
+    const store = new MockStore();
+    const plainLoad = store.loadAgent.bind(store);
+    store.loadAgent = async (id) => ({ ...(await plainLoad(id)), config: id === special ? { model: "gpt-5.4" } : {} });
+    // Like the real services: the reply says which model served it.
+    const llm = new MockLLMService();
+    const plainGenerate = llm.generate.bind(llm);
+    llm.generate = async (args) => ({ ...(await plainGenerate(args)), model: (args.override && args.override.model) || "test-model" });
+    const orchestrator = new DiscussionOrchestrator({ store, openaiService: llm, defaultModel: "test-model" });
+    const run = await orchestrator.runDiscussion({ topic: "t", title: "T", rounds: 2, settings: { streaming: false } });
+    const special_calls = llm.calls.filter((c) => c.override && c.override.model === "gpt-5.4").length;
+    assert.ok(special_calls >= 1);
+    assert.deepEqual(Object.keys(run.metadata.modelUsage), ["gpt-5.4"]);
+    assert.equal(run.metadata.modelUsage["gpt-5.4"].total_tokens, special_calls * 30);
+    assert.equal(run.metadata.model, "test-model");
+    assert.ok(run.metadata.tokenUsage.total_tokens > run.metadata.modelUsage["gpt-5.4"].total_tokens);
+  });
+
+  it("says when an agent repeated a failing call", async () => {
+    const store = new MockStore();
+    const busy = () => Object.assign(new Error("OpenAI did not answer after 1 try: provider error (500)."), { status: 502 });
+    const failing = {
+      async generate() { throw busy(); },
+      async generateStream() { throw busy(); }
+    };
+    const orchestrator = new DiscussionOrchestrator({ store, openaiService: failing, defaultModel: "test-model", fullConfig: { agentRetries: 1, agentRetryDelayMs: 1 } });
+    const emitter = new EventEmitter();
+    const responses = [];
+    emitter.on("agent-response", (d) => responses.push(d));
+    emitter.on("run-error", () => {});
+    await assert.rejects(orchestrator.runDiscussion({ topic: "t", title: "T", rounds: 3, settings: {}, emitter }), /No agent could reach the model/);
+    assert.ok(responses.length > 0);
+    for (const r of responses) {
+      assert.match(r.content, /\(OpenAI did not answer after 1 try: provider error \(500\); all of that was repeated 1 more time\)/);
     }
     assert.equal(store.runs["test-run-001"].metadata.status, "failed");
     // The saved run keeps the reason; the page shows it under the run's status.

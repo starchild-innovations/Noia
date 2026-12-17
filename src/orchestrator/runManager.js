@@ -37,11 +37,17 @@ function startRun(runId, orchestrator, params) {
       if (!error.reportedToEmitter) emitter.emit("run-error", { message: error.message });
     })
     .finally(() => {
+      // The entry stays 30 seconds so a late stream still hears how the run
+      // ended, but it no longer counts as active.
+      entry.finished = true;
       // unref: this tidy-up timer should not keep a finished process alive.
-      setTimeout(() => activeRuns.delete(runId), 30000).unref();
+      // Only remove this run's own entry: the same run id may have been started
+      // again (continued) in the meantime.
+      setTimeout(() => { if (activeRuns.get(runId) === entry) activeRuns.delete(runId); }, 30000).unref();
     });
 
-  activeRuns.set(runId, {
+  const entry = {
+    finished: false,
     emitter,
     promise,
     userId: params.userId || null,
@@ -53,7 +59,10 @@ function startRun(runId, orchestrator, params) {
       provideInput("");
     },
     provideInput
-  });
+  };
+  // Delete first so a continued run moves to the end (newest) of the list.
+  activeRuns.delete(runId);
+  activeRuns.set(runId, entry);
 
   return emitter;
 }
@@ -98,11 +107,13 @@ function getPausedState(runId) {
   return { isPaused: entry.isPaused, pausedAfterRound: entry.pausedAfterRound };
 }
 
+// Runs still running (finished ones linger 30 seconds for late streams but are
+// left out), newest first, so a reloaded page reattaches to the latest run.
 function getActiveRunIds(userId) {
-  if (!userId) return [...activeRuns.keys()];
   return [...activeRuns.entries()]
-    .filter(([, entry]) => entry.userId === userId)
-    .map(([id]) => id);
+    .filter(([, entry]) => !entry.finished && (!userId || entry.userId === userId))
+    .map(([id]) => id)
+    .reverse();
 }
 
 function getActiveRunUserId(runId) {

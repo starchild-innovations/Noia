@@ -347,6 +347,32 @@ describe("Integration tests", () => {
     assert.ok(Array.isArray(res.body.recentRuns));
   });
 
+  it("GET /api/usage and the run cost each call at the model that served it", async () => {
+    const before = (await request("GET", "/api/usage")).body;
+    const { FileStore } = require("../src/storage/fileStore");
+    const now = new Date().toISOString();
+    await new FileStore(tmpDir).saveRun({
+      id: "run-two-models", topic: "T", title: "T", createdAt: now, updatedAt: now, rounds: 2, roundMessages: [],
+      metadata: {
+        status: "completed", model: "gpt-4.1-mini",
+        tokenUsage: { input_tokens: 3_000_000, output_tokens: 3_000_000, total_tokens: 6_000_000 },
+        // An agent with its own model setting made these calls.
+        modelUsage: { "gpt-5.4": { input_tokens: 1_000_000, output_tokens: 1_000_000, total_tokens: 2_000_000 } }
+      }
+    });
+    // The server keeps a cached run list; deleting a run through the API refreshes it.
+    await new FileStore(tmpDir).saveRun({ id: "run-throwaway", topic: "T", title: "T", createdAt: now, updatedAt: now, rounds: 2, roundMessages: [], metadata: { status: "completed" } });
+    assert.equal((await request("DELETE", "/api/runs/run-throwaway")).status, 200);
+    const res = await request("GET", "/api/usage");
+    const added = (m, f) => res.body.byModel[m][f] - ((before.byModel[m] || {})[f] || 0);
+    assert.equal(added("gpt-4.1-mini", "total_tokens"), 4_000_000);
+    assert.equal(added("gpt-5.4", "total_tokens"), 2_000_000);
+    assert.ok(Math.abs(added("gpt-5.4", "totalCost") - 17.5) < 1e-6);
+    assert.ok(Math.abs(res.body.totals.totalCost - before.totals.totalCost - 21.5) < 1e-6);
+    const one = await request("GET", "/api/runs/run-two-models");
+    assert.equal(one.body.cost.totalCost, 21.5);
+  });
+
   // ── Users (no auth required) ──
 
   it("GET /api/users/me returns null user when no auth", async () => {

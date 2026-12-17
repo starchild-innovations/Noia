@@ -11,7 +11,7 @@ const { asyncRoute } = require("../middleware/asyncRoute");
 const { startRun, cancelRun, resumeRun, getPausedState, getRunEmitter, getRunFinal, getActiveRunIds, getActiveRunUserId } = require("../orchestrator/runManager");
 const { buildMarkdownExport, buildHtmlExport } = require("../services/exportBuilder");
 const { ResearchService } = require("../services/researchService");
-const { calculateCost, estimateRunCost, formatCost } = require("../services/costCalculator");
+const { calculateCost, calculateRunCost, splitUsageByModel, estimateRunCost, formatCost } = require("../services/costCalculator");
 const { EmbeddingService } = require("../services/embeddingService");
 const { indexAgentMemory } = require("../services/memoryIndex");
 const { SnapshotService } = require("../services/snapshotService");
@@ -159,8 +159,8 @@ router.get("/runs/compare", async (req, res, next) => {
     } else if (runB.branchedFrom && runB.branchedFrom.runId === idA) {
       divergenceRound = runB.branchedFrom.round;
     }
-    const costA = runA.metadata ? calculateCost(runA.metadata.model, runA.metadata.tokenUsage) : null;
-    const costB = runB.metadata ? calculateCost(runB.metadata.model, runB.metadata.tokenUsage) : null;
+    const costA = runA.metadata ? calculateRunCost(runA.metadata.model, runA.metadata.tokenUsage, runA.metadata.modelUsage) : null;
+    const costB = runB.metadata ? calculateRunCost(runB.metadata.model, runB.metadata.tokenUsage, runB.metadata.modelUsage) : null;
     res.json({ runA: { run: runA, cost: costA }, runB: { run: runB, cost: costB }, divergenceRound });
   } catch (error) {
     next(error);
@@ -187,7 +187,7 @@ router.get("/runs/:runId", async (req, res, next) => {
     validatePathParam(req.params.runId);
     const run = await store.loadRun(req.params.runId);
     assertRunOwner(run, req);
-    const cost = run.metadata ? calculateCost(run.metadata.model, run.metadata.tokenUsage) : null;
+    const cost = run.metadata ? calculateRunCost(run.metadata.model, run.metadata.tokenUsage, run.metadata.modelUsage) : null;
     res.json({ run, cost });
   } catch (error) {
     next(error);
@@ -221,7 +221,8 @@ router.get("/usage", async (req, res, next) => {
 
       const usage = run.tokenUsage;
       const model = run.model || "unknown";
-      const cost = calculateCost(model, usage);
+      // Each call at the price of the model that served it (an agent can have its own model).
+      const cost = calculateRunCost(model, usage, run.modelUsage);
 
       totals.input_tokens += usage.input_tokens || 0;
       totals.output_tokens += usage.output_tokens || 0;
@@ -229,15 +230,17 @@ router.get("/usage", async (req, res, next) => {
       totals.totalCost += cost.totalCost;
       totals.runCount += 1;
 
-      // Per-model aggregation
-      if (!byModel[model]) {
-        byModel[model] = { input_tokens: 0, output_tokens: 0, total_tokens: 0, totalCost: 0, runCount: 0 };
+      // Per-model aggregation: a run that used two models counts under both.
+      for (const [m, part] of splitUsageByModel(model, usage, run.modelUsage)) {
+        if (!byModel[m]) {
+          byModel[m] = { input_tokens: 0, output_tokens: 0, total_tokens: 0, totalCost: 0, runCount: 0 };
+        }
+        byModel[m].input_tokens += part.input_tokens || 0;
+        byModel[m].output_tokens += part.output_tokens || 0;
+        byModel[m].total_tokens += part.total_tokens || 0;
+        byModel[m].totalCost += calculateCost(m, part).totalCost;
+        byModel[m].runCount += 1;
       }
-      byModel[model].input_tokens += usage.input_tokens || 0;
-      byModel[model].output_tokens += usage.output_tokens || 0;
-      byModel[model].total_tokens += usage.total_tokens || 0;
-      byModel[model].totalCost += cost.totalCost;
-      byModel[model].runCount += 1;
 
       // Per-day aggregation
       const day = (run.createdAt || "").slice(0, 10);

@@ -93,12 +93,12 @@ client/                            Svelte 5 frontend (20 components)
 - **Run management** - Branch from any round, compare runs side-by-side
 - **Evaluation** - Claim extraction, argument graph visualization, consensus metrics
 - **Export** - Markdown and HTML report export
-- **Cost tracking** - Token counting and cost estimates for every model call in a run (debate, summaries, title, memory updates and evaluation), for the OpenAI and Anthropic models it supports. Provider web-search fees and occasional automatic memory pruning are not included.
+- **Cost tracking** - Token counting and cost estimates for every model call in a run (debate, summaries, title, memory updates and evaluation), for the OpenAI and Anthropic models it supports. An agent or coordinator with its own model setting is costed at that model's price. Provider web-search fees and occasional automatic memory pruning are not included.
 - **Usage dashboard** - Aggregated token/cost analytics by model, day, and run
 - **Medical safety** - Automatic keyword detection and disclaimer injection
 - **Templates** - Save, reuse, and share discussion configurations with other users
 - **Annotations** - Add notes to any agent response
-- **Multi-user isolation** - Run ownership, document/template ownership, agent writes admin-only
+- **Multi-user isolation** - Run ownership, document/template ownership; creating, editing or deleting an agent is admin-only. The agents are shared: every user's runs add lines to the agents' memory, and later runs by any user read it.
 
 ## Agent Roles
 
@@ -135,7 +135,7 @@ Default is 4 rounds (configurable 2-8):
 |--------|------|-------------|
 | GET | `/api/health` | Health check with metrics (uptime, memory, active runs). With `REQUIRE_AUTH=true` it needs no key and returns only the status and time. |
 | POST | `/api/discussions` | Create new discussion |
-| GET | `/api/discussions/active` | List active run IDs |
+| GET | `/api/discussions/active` | List the IDs of runs still running, newest first |
 | DELETE | `/api/discussions/:runId` | Cancel running discussion. The model call in progress is stopped and the run ends as `cancelled`; tokens already used still count. |
 | GET | `/api/discussions/:runId/stream` | SSE event stream |
 | POST | `/api/discussions/:runId/input` | Provide input during pause |
@@ -148,18 +148,22 @@ Default is 4 rounds (configurable 2-8):
 | GET | `/api/runs/:runId/export/html` | Export HTML |
 | GET/POST/DELETE | `/api/runs/:runId/annotations` | Annotation CRUD |
 | POST | `/api/runs/:runId/evaluate` | Evaluate discussion |
+| GET | `/api/runs/:runId/evaluation` | The saved argument graph and consensus metrics |
 | GET | `/api/agents` | List agents |
 | GET/PUT | `/api/agents/:id/memory` | Agent memory |
 | POST/GET | `/api/agents/:id/snapshot(s)` | Memory snapshots. One is also saved before each memory edit, prune and restore; the newest 50 are kept. |
 | POST | `/api/agents/:id/restore/:snapshotId` | Put an agent back to a snapshot |
 | POST | `/api/agents/:id/prune-memory` | Prune old memory |
+| GET | `/api/agents/:id/insights` | Memory statistics (size, sections, topic keywords, last update, session count) |
+| POST | `/api/agents/:id/reindex-memory` | Rebuild the memory-recall index (needs an OpenAI key; admin with `REQUIRE_AUTH=true`) |
 | POST | `/api/agents` | Create custom agent |
 | GET/PUT | `/api/agents/:id/config` | Agent files and model override |
 | DELETE | `/api/agents/:id` | Delete a custom agent with its memory, session logs and snapshots (the four built-in agents cannot be deleted) |
 | GET/POST/DELETE | `/api/templates` | Template CRUD (ownership-scoped) |
 | PUT | `/api/templates/:id/share` | Toggle template sharing |
 | POST | `/api/documents/upload` | Upload document (10MB) |
-| POST | `/api/documents/arxiv` | Import arXiv paper |
+| POST | `/api/documents/arxiv` | Import arXiv paper (PDFs up to 50MB, downloaded within 30 seconds) |
+| GET | `/api/documents` | List documents (ownership-scoped) |
 | GET/DELETE | `/api/documents/:id` | Document management (ownership-scoped) |
 | GET | `/api/cost/estimate` | Cost estimation |
 | GET | `/api/usage` | Aggregated usage dashboard data |

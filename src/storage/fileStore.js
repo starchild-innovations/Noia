@@ -111,6 +111,7 @@ class FileStore {
         meta.researchSourceCount = run._researchSources.length;
       }
       if (run.metadata && run.metadata.tokenUsage) meta.tokenUsage = run.metadata.tokenUsage;
+      if (run.metadata && run.metadata.modelUsage) meta.modelUsage = run.metadata.modelUsage;
       if (run.metadata && run.metadata.model) meta.model = run.metadata.model;
       if (run.metadata && run.metadata.cutOffs && run.metadata.cutOffs.length > 0) meta.cutOffCount = run.metadata.cutOffs.length;
       await Promise.all([

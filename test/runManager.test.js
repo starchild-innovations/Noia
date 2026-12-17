@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { startRun, getRunFinal } = require("../src/orchestrator/runManager");
+const { startRun, getRunFinal, getActiveRunIds } = require("../src/orchestrator/runManager");
 
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
@@ -52,5 +52,26 @@ describe("runManager", () => {
     startRun("run-f", ok, {});
     await tick();
     assert.equal(getRunFinal("run-f").event, "run-complete");
+  });
+
+  it("lists only runs still running, newest first, so a reload reattaches to the right one", async () => {
+    let releaseB, releaseC;
+    const quick = { runDiscussion: async () => { await tick(1); } };
+    const slowB = { runDiscussion: () => new Promise((r) => { releaseB = r; }) };
+    const slowC = { runDiscussion: () => new Promise((r) => { releaseC = r; }) };
+    startRun("run-g-done", quick, { userId: "u1" });
+    await tick();
+    // run-g-done has finished; it lingers for late streams but is not active.
+    startRun("run-g-b", slowB, { userId: "u1" });
+    startRun("run-g-c", slowC, { userId: "u2" });
+    const mine = (ids) => ids.filter((id) => id.startsWith("run-g-"));
+    assert.deepEqual(mine(getActiveRunIds()), ["run-g-c", "run-g-b"]);
+    assert.deepEqual(mine(getActiveRunIds("u1")), ["run-g-b"]);
+    releaseC();
+    await tick();
+    assert.deepEqual(mine(getActiveRunIds()), ["run-g-b"]);
+    releaseB();
+    await tick();
+    assert.deepEqual(mine(getActiveRunIds()), []);
   });
 });

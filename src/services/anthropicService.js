@@ -24,8 +24,10 @@ class AnthropicService {
     // max_tokens could take over 10 minutes ("Streaming is required..."), so a large
     // ANTHROPIC_MAX_OUTPUT_TOKENS broke titles, memory updates and reports. The app's
     // own timeout (timeoutMs) still decides; this one is only at least as long.
+    // maxRetries 0: the SDK's own retries (2 by default) multiplied ours, so a
+    // failing call was sent up to 3x more often than "after N tries" said.
     this.client = config.apiKey
-      ? new Anthropic({ apiKey: config.apiKey, timeout: Math.max(600000, Number(config.timeoutMs) || 0) })
+      ? new Anthropic({ apiKey: config.apiKey, timeout: Math.max(600000, Number(config.timeoutMs) || 0), maxRetries: 0 })
       : null;
   }
 
@@ -91,7 +93,7 @@ class AnthropicService {
         }
 
         const sources = extractWebSources(response);
-        return { text, usage, sources, cutOff };
+        return { text, usage, sources, cutOff, model };
       } catch (error) {
         timeout.clear();
         if (signal && signal.aborted) throw new RunCancelledError();
@@ -193,7 +195,7 @@ class AnthropicService {
         }
 
         const sources = extractWebSources(message);
-        return { text, usage, sources, cutOff };
+        return { text, usage, sources, cutOff, model };
       } catch (error) {
         timeout.clear();
         if (signal && signal.aborted) throw new RunCancelledError();

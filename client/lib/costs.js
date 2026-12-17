@@ -65,6 +65,23 @@ export function clientCalculateCost(model, usage) {
     + ((output - longOut) * pricing.output + (long ? longOut * long.output : 0)) / 1e6;
 }
 
+// A whole run's cost, each call at the price of the model that served it, as the
+// server's calculateRunCost does: modelUsage (run.metadata.modelUsage) holds the
+// calls made on a model other than the run's own; the rest was on the run's model.
+export function clientRunCost(model, usage, modelUsage) {
+  if (!usage) return 0;
+  const rest = { ...usage };
+  let total = 0;
+  for (const [other, part] of Object.entries(modelUsage || {})) {
+    if (!part || other === model) continue;
+    for (const field of ["input_tokens", "output_tokens", "total_tokens", "long_input_tokens", "long_output_tokens"]) {
+      if (rest[field] !== undefined) rest[field] = Math.max(0, (rest[field] || 0) - (part[field] || 0));
+    }
+    total += clientCalculateCost(other, part);
+  }
+  return total + clientCalculateCost(model, rest);
+}
+
 // Adds one call's usage to a running total, counting a long prompt the same
 // way the server does (src/orchestrator/discussionOrchestrator.js).
 export function addUsage(totals, usage) {

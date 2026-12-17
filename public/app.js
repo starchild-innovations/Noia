@@ -875,12 +875,29 @@ function updateLiveTokens(usage) {
   displayTokens(state.liveTokens);
 }
 
-function displayTokens(usage, model) {
+// A whole run's cost, each call at the price of the model that served it, as the
+// server's calculateRunCost does: modelUsage (run.metadata.modelUsage) holds the
+// calls made on a model other than the run's own; the rest was on the run's model.
+function clientRunCost(model, usage, modelUsage) {
+  if (!usage) return 0;
+  const rest = { ...usage };
+  let total = 0;
+  for (const [other, part] of Object.entries(modelUsage || {})) {
+    if (!part || other === model) continue;
+    for (const field of ["input_tokens", "output_tokens", "total_tokens", "long_input_tokens", "long_output_tokens"]) {
+      if (rest[field] !== undefined) rest[field] = Math.max(0, (rest[field] || 0) - (part[field] || 0));
+    }
+    total += clientCalculateCost(other, part);
+  }
+  return total + clientCalculateCost(model, rest);
+}
+
+function displayTokens(usage, model, modelUsage) {
   els.tokenTotal.textContent = (usage.total_tokens || 0).toLocaleString();
   els.tokenInput.textContent = (usage.input_tokens || 0).toLocaleString();
   els.tokenOutput.textContent = (usage.output_tokens || 0).toLocaleString();
   const costModel = model || state.currentModel || "";
-  const cost = clientCalculateCost(costModel, usage);
+  const cost = clientRunCost(costModel, usage, modelUsage);
   els.tokenCost.textContent = cost > 0 ? ` | Cost: ${formatCost(cost)}` : "";
   els.tokenSummary.classList.remove("hidden");
 }
@@ -1135,7 +1152,7 @@ function renderRun(run) {
 
   const usage = run.metadata && run.metadata.tokenUsage;
   if (usage && usage.total_tokens > 0) {
-    displayTokens(usage, run.metadata.model);
+    displayTokens(usage, run.metadata.model, run.metadata.modelUsage);
   } else {
     els.tokenSummary.classList.add("hidden");
   }

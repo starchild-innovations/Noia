@@ -254,4 +254,39 @@ describe("DocumentService PDF text", () => {
     const doc = await documentService.getDocument(result.id);
     assert.match(doc.extractedText, /An arXiv paper about tandem cells/);
   });
+
+  it("ingestArxiv: a missing paper is a 404, an arXiv failure is not", async (t) => {
+    let status = 404;
+    t.mock.method(globalThis, "fetch", async () => new Response("nope", { status }));
+    await assert.rejects(() => documentService.ingestArxiv("2401.99999"),
+      (err) => err.statusCode === 404 && /no paper 2401\.99999/.test(err.message));
+    status = 503;
+    await assert.rejects(() => documentService.ingestArxiv("2401.99999"),
+      (err) => err.statusCode === 502 && /arXiv returned 503/.test(err.message));
+  });
+
+  it("ingestArxiv: gives up on a slow download and refuses a huge one", async (t) => {
+    let seenSignal = null;
+    t.mock.method(globalThis, "fetch", async (_url, opts) => {
+      seenSignal = opts && opts.signal;
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    });
+    await assert.rejects(() => documentService.ingestArxiv("2401.00002"),
+      (err) => err.statusCode === 504 && /within 30 seconds/.test(err.message));
+    assert.ok(seenSignal, "the download has a time limit");
+
+    t.mock.restoreAll();
+    t.mock.method(globalThis, "fetch", async () => new Response("x", { status: 200, headers: { "content-length": String(60 * 1024 * 1024) } }));
+    await assert.rejects(() => documentService.ingestArxiv("2401.00003"), (err) => err.statusCode === 413);
+
+    // No size given: counted while it downloads.
+    t.mock.restoreAll();
+    const mb = new Uint8Array(1024 * 1024);
+    t.mock.method(globalThis, "fetch", async () => {
+      let sent = 0;
+      const body = new ReadableStream({ pull(c) { if (sent++ < 60) c.enqueue(mb); else c.close(); } });
+      return new Response(body, { status: 200 });
+    });
+    await assert.rejects(() => documentService.ingestArxiv("2401.00004"), (err) => err.statusCode === 413);
+  });
 });

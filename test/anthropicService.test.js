@@ -115,6 +115,30 @@ describe("Anthropic calls: failure reason, stream timeout, cancel", () => {
     }
   });
 
+  it("a failing call is sent exactly as many times as the message says (no hidden SDK retries)", async () => {
+    const http = require("node:http");
+    let requests = 0;
+    const stub = http.createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        requests += 1;
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: "Internal server error" } }));
+      });
+    });
+    await new Promise((resolve) => stub.listen(0, "127.0.0.1", resolve));
+    const saved = process.env.ANTHROPIC_BASE_URL;
+    process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${stub.address().port}`;
+    try {
+      const service = serviceWith({ retries: 1 });
+      await assert.rejects(service.generate({ systemPrompt: "s", userPrompt: "u" }), /did not answer after 2 tries/);
+      assert.equal(requests, 2);
+    } finally {
+      if (saved === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = saved;
+      await new Promise((resolve) => stub.close(resolve));
+    }
+  });
+
   it("cancelling stops the call in flight and is not retried", async () => {
     const service = serviceWith({ retries: 2 });
     const record = { calls: 0 };

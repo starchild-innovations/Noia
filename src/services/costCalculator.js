@@ -87,6 +87,40 @@ function calculateCost(model, usage) {
   };
 }
 
+const USAGE_FIELDS = ["input_tokens", "output_tokens", "total_tokens", "long_input_tokens", "long_output_tokens"];
+
+// A run's usage split by the model that served it. modelUsage (run.metadata.modelUsage)
+// holds the calls made on a model other than the run's own, for example an agent
+// with its own model setting; the rest of the run's usage was on the run's model.
+// Runs saved before modelUsage existed have none, and count wholly at the run's model.
+function splitUsageByModel(model, usage, modelUsage) {
+  if (!usage) return [];
+  const rest = { ...usage };
+  const parts = [];
+  for (const [other, part] of Object.entries(modelUsage && typeof modelUsage === "object" ? modelUsage : {})) {
+    if (!part || other === model) continue;
+    for (const field of USAGE_FIELDS) {
+      if (rest[field] !== undefined) rest[field] = Math.max(0, (rest[field] || 0) - (part[field] || 0));
+    }
+    parts.push([other, part]);
+  }
+  return [[model, rest], ...parts];
+}
+
+// What a whole run cost, each call at the price of the model that served it.
+function calculateRunCost(model, usage, modelUsage) {
+  const parts = splitUsageByModel(model, usage, modelUsage);
+  if (parts.length <= 1) return calculateCost(model, usage);
+  const sum = { inputCost: 0, outputCost: 0, totalCost: 0 };
+  for (const [m, u] of parts) {
+    const cost = calculateCost(m, u);
+    sum.inputCost += cost.inputCost;
+    sum.outputCost += cost.outputCost;
+  }
+  const round = (n) => Math.round(n * 1_000_000) / 1_000_000;
+  return { inputCost: round(sum.inputCost), outputCost: round(sum.outputCost), totalCost: round(sum.inputCost + sum.outputCost) };
+}
+
 function estimateRunCost(model, topicLength, rounds, agentCount) {
   const pricing = getModelPricing(model);
   if (!pricing) return { estimatedCost: 0, breakdown: null };
@@ -138,4 +172,4 @@ function formatCost(cost) {
   return `~$${cost.toFixed(2)}`;
 }
 
-module.exports = { PRICING, LONG_PROMPT_PRICING, LONG_PROMPT_TOKENS, getModelPricing, calculateCost, estimateRunCost, formatCost };
+module.exports = { PRICING, LONG_PROMPT_PRICING, LONG_PROMPT_TOKENS, getModelPricing, calculateCost, calculateRunCost, splitUsageByModel, estimateRunCost, formatCost };

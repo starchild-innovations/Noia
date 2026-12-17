@@ -30,18 +30,21 @@
       // Initial load failed — app still usable
     }
 
-    // Reconnect to active run if page was refreshed
+    // Reconnect to the running run if the page was refreshed. The server lists
+    // only runs still running, newest first.
+    let reconnected = false;
     try {
       const active = await api.getActiveRuns();
       if (active.activeRunIds?.length > 0) {
         $activeRunId = active.activeRunIds[0];
         connectSSE($activeRunId);
+        reconnected = true;
       }
     } catch {
       // No active runs
     }
 
-    $statusText = "Idle";
+    $statusText = reconnected ? "Running" : "Idle";
   });
 </script>
 

@@ -215,6 +215,7 @@ class DiscussionOrchestrator {
               });
 
           accumulateUsage(run.metadata.tokenUsage, result.usage);
+          countOtherModelUsage(run.metadata, result.model, result.usage);
 
           const coordSources = cleanSources(result.sources, { agentId: "coordinator", agentName: "Coordinator", round });
           if (coordSources.length > 0) {
@@ -356,6 +357,7 @@ class DiscussionOrchestrator {
                   });
 
               accumulateUsage(run.metadata.tokenUsage, result.usage);
+              countOtherModelUsage(run.metadata, result.model, result.usage);
               const cutOff = result.cutOff || null;
               if (cutOff) logger.warn("An agent's reply was cut off", { agentId, round, reason: cutOff });
               const response = ensureAgentResponseStructure(markCutOff(result.text, cutOff), cutOff);
@@ -426,7 +428,11 @@ class DiscussionOrchestrator {
               });
               // Say plainly that this agent did not reply, rather than showing an
               // answer whose every section reads "Not provided."
-              const fallbackContent = `No reply: this agent could not reach the model (${agentError.message}). It is left out of this round.`;
+              // The message counts one call's tries; say when the agent repeated them.
+              const reason = attempt > 0
+                ? `${String(agentError.message).replace(/\.$/, "")}; all of that was repeated ${attempt} more ${attempt === 1 ? "time" : "times"}`
+                : agentError.message;
+              const fallbackContent = `No reply: this agent could not reach the model (${reason}). It is left out of this round.`;
               const fallback = {
                 agentId,
                 agentName: getAgent(agentId)?.name || agentId,
@@ -682,6 +688,16 @@ function buildWebSearchTools(provider) {
     return [{ type: "web_search_20250305", name: "web_search" }];
   }
   return [{ type: "web_search_preview" }];
+}
+
+// A call served by a model other than the run's own (an agent's or the
+// coordinator's model setting) is also counted under that model, so its cost is
+// worked out at its own price (costCalculator.calculateRunCost).
+function countOtherModelUsage(metadata, model, usage) {
+  if (!usage || !model || model === metadata.model) return;
+  if (!metadata.modelUsage) metadata.modelUsage = {};
+  if (!metadata.modelUsage[model]) metadata.modelUsage[model] = { input_tokens: 0, output_tokens: 0, total_tokens: 0 };
+  accumulateUsage(metadata.modelUsage[model], usage);
 }
 
 function accumulateUsage(totals, usage) {

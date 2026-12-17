@@ -4,6 +4,43 @@ const { PDFParse } = require("pdf-parse");
 const { AppError } = require("../utils/errors");
 const { logger } = require("../utils/logger");
 
+const ARXIV_TIMEOUT_MS = 30_000;
+const ARXIV_MAX_BYTES = 50 * 1024 * 1024;
+
+function arxivFetchError(err) {
+  if (err && (err.name === "TimeoutError" || err.name === "AbortError")) {
+    return new AppError(`arXiv did not send the paper within ${ARXIV_TIMEOUT_MS / 1000} seconds; try again later`, 504);
+  }
+  return new AppError(`Failed to fetch arXiv paper: ${err.message}`, 502);
+}
+
+// Reads a download, refusing it once it passes maxBytes.
+async function readCapped(response, maxBytes) {
+  const tooLarge = () => new AppError(`The arXiv PDF is larger than ${Math.round(maxBytes / 1024 / 1024)} MB, the most Noia imports`, 413);
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) throw tooLarge();
+  if (!response.body) return Buffer.alloc(0);
+  const chunks = [];
+  let total = 0;
+  const reader = response.body.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        reader.cancel().catch(() => {});
+        throw tooLarge();
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    throw arxivFetchError(err);
+  }
+  return Buffer.concat(chunks);
+}
+
 class DocumentService {
   constructor({ store, embeddingService }) {
     this.store = store;
@@ -72,17 +109,22 @@ class DocumentService {
     const cleanId = arxivId.replace(/^arxiv:/i, "").trim();
     const pdfUrl = `https://arxiv.org/pdf/${cleanId}.pdf`;
 
+    // A time limit for the whole download, and a size limit, so a slow or huge
+    // reply cannot hold the request open or fill memory.
+    const signal = AbortSignal.timeout(ARXIV_TIMEOUT_MS);
     let response;
     try {
-      response = await fetch(pdfUrl);
+      response = await fetch(pdfUrl, { signal });
     } catch (err) {
-      throw new AppError(`Failed to fetch arXiv paper: ${err.message}`, 502);
+      throw arxivFetchError(err);
     }
     if (!response.ok) {
-      throw new AppError(`arXiv returned ${response.status} for ${cleanId}`, 404);
+      // Only a 404 means there is no such paper; anything else is arXiv failing.
+      if (response.status === 404) throw new AppError(`arXiv has no paper ${cleanId} (404)`, 404);
+      throw new AppError(`arXiv returned ${response.status} for ${cleanId}; try again later`, 502);
     }
 
-    const buffer = Buffer.from(await response.arrayBuffer());
+    const buffer = await readCapped(response, ARXIV_MAX_BYTES);
     const extractedText = await this._extractPdfText(buffer);
 
     const id = `doc-${randomUUID().slice(0, 8)}`;

@@ -1,6 +1,6 @@
 <script>
   import { currentRun, activeRunId, sseRounds, sseFinalReport, liveTokens, currentModel, sseResearchSources } from "../stores.js";
-  import { clientCalculateCost, formatCost } from "../lib/costs.js";
+  import { clientRunCost, formatCost } from "../lib/costs.js";
   import { describeCutOffs } from "../lib/utils.js";
   import { api } from "../lib/api.js";
   import { addToast } from "../lib/toastManager.js";
@@ -15,7 +15,7 @@
   $: finalText = run?.finalReport || $sseFinalReport;
   $: tokenUsage = run?.metadata?.tokenUsage || $liveTokens;
   $: model = run?.metadata?.model || $currentModel;
-  $: cost = clientCalculateCost(model, tokenUsage);
+  $: cost = clientRunCost(model, tokenUsage, run?.metadata?.modelUsage);
   $: hasTokens = tokenUsage.total_tokens > 0;
   $: runId = run?.id || $activeRunId;
   $: evalMetrics = run?.metadata?.evaluationMetrics;
