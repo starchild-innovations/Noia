@@ -44,17 +44,22 @@ export const LONG_PROMPT_PRICING = {
 };
 export const LONG_PROMPT_TOKENS = 100000;
 
+// The price-table entry for a model id, or null when it has none.
+function pricingIdFor(model) {
+  if (!model) return null;
+  const key = String(model).toLowerCase();
+  if (PRICING[key]) return key;
+  const keys = Object.keys(PRICING).sort((a, b) => b.length - a.length);
+  for (const prefix of keys) {
+    if (key.startsWith(prefix)) return prefix;
+  }
+  return null;
+}
+
 export function clientCalculateCost(model, usage) {
   if (!model || !usage) return 0;
-  const key = model.toLowerCase();
-  let pricing = PRICING[key];
-  let pricingId = pricing ? key : null;
-  if (!pricing) {
-    const keys = Object.keys(PRICING).sort((a, b) => b.length - a.length);
-    for (const prefix of keys) {
-      if (key.startsWith(prefix)) { pricing = PRICING[prefix]; pricingId = prefix; break; }
-    }
-  }
+  const pricingId = pricingIdFor(model);
+  const pricing = pricingId ? PRICING[pricingId] : null;
   if (!pricing) return 0;
   const input = usage.input_tokens || 0;
   const output = usage.output_tokens || 0;
@@ -80,6 +85,34 @@ export function clientRunCost(model, usage, modelUsage) {
     total += clientCalculateCost(other, part);
   }
   return total + clientCalculateCost(model, rest);
+}
+
+// The models among a run's calls that used tokens but have no price on record,
+// as the server's unpricedModels: the cost above leaves their tokens out.
+export function clientUnpricedModels(model, usage, modelUsage) {
+  if (!usage) return [];
+  const rest = { ...usage };
+  const out = [];
+  const used = (u) => u && ((u.input_tokens || 0) + (u.output_tokens || 0)) > 0;
+  for (const [other, part] of Object.entries(modelUsage || {})) {
+    if (!part || other === model) continue;
+    for (const field of ["input_tokens", "output_tokens"]) {
+      if (rest[field] !== undefined) rest[field] = Math.max(0, (rest[field] || 0) - (part[field] || 0));
+    }
+    if (used(part) && !pricingIdFor(other)) out.push(other);
+  }
+  // No model known yet (the first reply of a run has not come in): not "unpriced".
+  if (model && used(rest) && !pricingIdFor(model)) out.unshift(model);
+  return out;
+}
+
+// A run's cost as one line, as the server's formatRunCost: "~$0.22", "~$0.22 +
+// gpt-5 tokens not priced", "not available (gpt-5 tokens not priced)", or "".
+export function runCostLabel(cost, unpriced) {
+  const note = unpriced && unpriced.length > 0 ? `${unpriced.join(", ")} tokens not priced` : "";
+  const text = formatCost(cost);
+  if (text) return note ? `${text} + ${note}` : text;
+  return note ? `not available (${note})` : "";
 }
 
 // Adds one call's usage to a running total, counting a long prompt the same
@@ -124,5 +157,6 @@ export function compareCostLabel(cost, usage) {
   const total = typeof cost === "number" ? cost : cost.totalCost;
   if (typeof total !== "number" || !Number.isFinite(total)) return "N/A";
   if (total === 0) return usage && usage.total_tokens > 0 ? "N/A" : "$0.00";
-  return formatCost(total);
+  const unpriced = typeof cost === "object" && Array.isArray(cost.unpricedModels) ? cost.unpricedModels : [];
+  return unpriced.length > 0 ? `${formatCost(total)} + ${unpriced.join(", ")} tokens not priced` : formatCost(total);
 }

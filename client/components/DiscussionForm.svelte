@@ -1,5 +1,6 @@
 <script>
-  import { activeRunId, statusText, liveTokens, currentModel, currentRun, historyRuns } from "../stores.js";
+  import { activeRunId, statusText, liveTokens, liveModelUsage, liveTitle, currentModel, currentRun, historyRuns } from "../stores.js";
+  import { rememberMyRun } from "../lib/runSession.js";
   import { api } from "../lib/api.js";
   import { connectSSE } from "../lib/sse.js";
   import { addToast } from "../lib/toastManager.js";
@@ -46,6 +47,8 @@
 
     $statusText = "Starting...";
     $liveTokens = { input_tokens: 0, output_tokens: 0, total_tokens: 0 };
+    $liveModelUsage = {};
+    $liveTitle = title.trim() || topic.trim();
     $currentModel = "";
     estimatedCost = "";
 
@@ -54,6 +57,7 @@
         title, topic, rounds, stages,
         settings: { autoMemory, webSearch, interactive }
       });
+      rememberMyRun(response.runId);
       $activeRunId = response.runId;
       $currentRun = null;
       connectSSE(response.runId);

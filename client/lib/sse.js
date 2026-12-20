@@ -1,12 +1,13 @@
 import { get } from "svelte/store";
 import {
-  activeRunId, currentRun, currentModel, liveTokens,
+  activeRunId, currentRun, currentModel, liveTokens, liveModelUsage, liveTitle,
   sseRounds, sseFinalReport, sseIsPaused, ssePausedRound,
   sseResearchSources, statusText, historyRuns
 } from "../stores.js";
 import { api } from "./api.js";
 import { addUsage, usageTotals } from "./costs.js";
 import { addToast } from "./toastManager.js";
+import { forgetMyRun } from "./runSession.js";
 
 let eventSource = null;
 
@@ -21,6 +22,7 @@ export function connectSSE(runId) {
       const data = JSON.parse(e.data);
       if (data.title) {
         currentRun.update((r) => r ? { ...r, title: data.title } : r);
+        liveTitle.set(data.title);
       }
     } catch { /* ignore */ }
   });
@@ -60,8 +62,7 @@ export function connectSSE(runId) {
       const data = JSON.parse(e.data);
       sseRounds.update((rounds) => {
         const updated = [...rounds];
-        const currentRound = updated.find((r) => r.round === data.round);
-        if (!currentRound) return updated;
+        const currentRound = findOrAddRound(updated, data.round);
         let msg = currentRound.messages.find((m) => m.agentId === data.agentId && m._streaming);
         if (!msg) {
           msg = {
@@ -76,7 +77,6 @@ export function connectSSE(runId) {
         msg.content += data.token;
         return updated;
       });
-      if (data.model) currentModel.set(data.model);
     } catch { /* ignore */ }
   });
 
@@ -103,8 +103,7 @@ export function connectSSE(runId) {
       const data = JSON.parse(e.data);
       sseRounds.update((rounds) => {
         const updated = [...rounds];
-        const currentRound = updated.find((r) => r.round === data.round);
-        if (!currentRound) return updated;
+        const currentRound = findOrAddRound(updated, data.round);
         const idx = currentRound.messages.findIndex((m) => m.agentId === data.agentId && m._streaming);
         const finalized = {
           agentId: data.agentId,
@@ -122,10 +121,15 @@ export function connectSSE(runId) {
         }
         return updated;
       });
-      if (data.tokenUsage) {
+      // The server sends the run's totals so far, split by model, so the live
+      // cost counts each call at the price of the model that served it.
+      if (data.runTokenUsage) {
+        liveTokens.set(usageTotals(data.runTokenUsage));
+        liveModelUsage.set(data.runModelUsage || {});
+      } else if (data.tokenUsage) {
         liveTokens.update((t) => addUsage(t, data.tokenUsage));
       }
-      if (data.model) currentModel.set(data.model);
+      if (data.runModel) currentModel.set(data.runModel);
     } catch { /* ignore */ }
   });
 
@@ -158,6 +162,8 @@ export function connectSSE(runId) {
       if (data.tokenUsage) {
         liveTokens.set(usageTotals(data.tokenUsage));
       }
+      if (data.runModelUsage) liveModelUsage.set(data.runModelUsage);
+      if (data.runModel) currentModel.set(data.runModel);
     } catch { /* ignore */ }
   });
 
@@ -222,6 +228,7 @@ export function connectSSE(runId) {
     // otherwise the browser reports the ended stream as an error while the run
     // is being fetched below, and a finished run shows "failed or connection lost".
     source.close();
+    forgetMyRun();
     let cutOffCount = 0;
     try {
       const data = JSON.parse(e.data);
@@ -240,6 +247,7 @@ export function connectSSE(runId) {
   });
 
   source.addEventListener("run-cancelled", () => {
+    forgetMyRun();
     finishRun();
     addToast("Discussion cancelled.");
     refreshHistory();
@@ -248,8 +256,11 @@ export function connectSSE(runId) {
   source.addEventListener("error", async (e) => {
     try {
       const data = JSON.parse(e.data);
+      forgetMyRun(); // the server said the run failed
       addToast(data.message || "Discussion failed.", "error");
     } catch {
+      // The connection dropped (a reload does this too): the run may still be
+      // going, and a reload reattaches to it.
       addToast("Discussion failed or connection lost.", "error");
     }
     finishRun();
@@ -267,6 +278,18 @@ export function closeSSE() {
     eventSource.close();
     eventSource = null;
   }
+}
+
+// The round with this number, added (as "in progress") when the page joined the
+// run after that round had started.
+function findOrAddRound(rounds, number) {
+  let round = rounds.find((r) => r.round === number);
+  if (!round) {
+    round = { round: number, stage: "in progress", coordinatorPrompt: "", messages: [] };
+    rounds.push(round);
+    rounds.sort((a, b) => a.round - b.round);
+  }
+  return round;
 }
 
 function finishRun() {

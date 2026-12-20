@@ -258,7 +258,7 @@ class DiscussionOrchestrator {
           await this.store.saveExport(run.id, finalReport);
           await this.store.saveRun(run);
           if (emitter) {
-            emitter.emit("final-report", { report: finalReport, cutOff: reportCutOff, tokenUsage: run.metadata.tokenUsage });
+            emitter.emit("final-report", { report: finalReport, cutOff: reportCutOff, tokenUsage: run.metadata.tokenUsage, ...liveCostFields(run.metadata) });
             emitter.emit("round-complete", { round });
           }
           continue;
@@ -286,6 +286,9 @@ class DiscussionOrchestrator {
 
         const useStreaming = settings.streaming !== false;
         const globalWebSearch = settings.webSearch === true;
+
+        // Why each agent that failed did, counting the tries it repeated.
+        const failureReasons = new Map();
 
         const agentPromises = getScientistAgentIds().map(async (agentId) => {
           const maxRetries = this.agentRetries;
@@ -374,7 +377,11 @@ class DiscussionOrchestrator {
               if (emitter) emitter.emit("agent-response", {
                 round, agentId, agentName: message.agentName,
                 content: response, timestamp: message.timestamp,
-                tokenUsage: result.usage || null, cutOff
+                tokenUsage: result.usage || null, cutOff,
+                // For the live cost: the model that served this call, and the
+                // run's totals so far split by model (a page that reconnects
+                // mid-run gets the whole run's figures, not only what it saw).
+                ...liveCostFields(run.metadata, result.model || agentOverride.model)
               });
 
               const sources = cleanSources(result.sources, { agentId, agentName: message.agentName, round });
@@ -432,6 +439,7 @@ class DiscussionOrchestrator {
               const reason = attempt > 0
                 ? `${String(agentError.message).replace(/\.$/, "")}; all of that was repeated ${attempt} more ${attempt === 1 ? "time" : "times"}`
                 : agentError.message;
+              failureReasons.set(agentId, reason);
               const fallbackContent = `No reply: this agent could not reach the model (${reason}). It is left out of this round.`;
               const fallback = {
                 agentId,
@@ -454,7 +462,10 @@ class DiscussionOrchestrator {
         const messages = await Promise.all(agentPromises);
         if (isCancelled()) return await endCancelled();
         if (messages.length > 0 && messages.every((m) => m && m.error)) {
-          throw new Error(`No agent could reach the model in round ${round}: ${messages[0].error}`);
+          // The same reason the agent's own "No reply" line gives, repeats included,
+          // so the saved error does not undercount the requests that were sent.
+          const reason = failureReasons.get(messages[0].agentId) || messages[0].error;
+          throw new Error(`No agent could reach the model in round ${round}: ${reason}`);
         }
 
         for (const message of messages) {
@@ -554,7 +565,7 @@ class DiscussionOrchestrator {
       run.metadata.status = "completed";
       run.metadata.completedAt = new Date().toISOString();
       await this.store.saveRun(run);
-      if (emitter) emitter.emit("run-complete", { runId: run.id, tokenUsage: run.metadata.tokenUsage });
+      if (emitter) emitter.emit("run-complete", { runId: run.id, tokenUsage: run.metadata.tokenUsage, ...liveCostFields(run.metadata) });
       return run;
     } catch (error) {
       // A model call stopped by Cancel lands here; that is a cancelled run, not a failed one.
@@ -688,6 +699,18 @@ function buildWebSearchTools(provider) {
     return [{ type: "web_search_20250305", name: "web_search" }];
   }
   return [{ type: "web_search_preview" }];
+}
+
+// The fields a live cost needs: the run's model, this call's model, and copies
+// of the run's token totals so far (all calls, and those on other models).
+function liveCostFields(metadata, callModel) {
+  const fields = {
+    runModel: metadata.model,
+    runTokenUsage: { ...metadata.tokenUsage },
+    runModelUsage: Object.fromEntries(Object.entries(metadata.modelUsage || {}).map(([m, u]) => [m, { ...u }]))
+  };
+  if (callModel) fields.model = callModel;
+  return fields;
 }
 
 // A call served by a model other than the run's own (an agent's or the

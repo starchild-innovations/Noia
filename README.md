@@ -93,7 +93,7 @@ client/                            Svelte 5 frontend (20 components)
 - **Run management** - Branch from any round, compare runs side-by-side
 - **Evaluation** - Claim extraction, argument graph visualization, consensus metrics
 - **Export** - Markdown and HTML report export
-- **Cost tracking** - Token counting and cost estimates for every model call in a run (debate, summaries, title, memory updates and evaluation), for the OpenAI and Anthropic models it supports. An agent or coordinator with its own model setting is costed at that model's price. Provider web-search fees and occasional automatic memory pruning are not included.
+- **Cost tracking** - Token counting and cost estimates for every model call in a run (debate, summaries, title, memory updates and evaluation), for the OpenAI and Anthropic models it supports. An agent or coordinator with its own model setting is costed at that model's price; a model with no price on record is named in the cost line as not priced (for example "~$0.22 + gpt-5 tokens not priced") rather than counted at $0. Provider web-search fees and occasional automatic memory pruning are not included.
 - **Usage dashboard** - Aggregated token/cost analytics by model, day, and run
 - **Medical safety** - Automatic keyword detection and disclaimer injection
 - **Templates** - Save, reuse, and share discussion configurations with other users
@@ -136,7 +136,7 @@ Default is 4 rounds (configurable 2-8):
 | GET | `/api/health` | Health check with metrics (uptime, memory, active runs). With `REQUIRE_AUTH=true` it needs no key and returns only the status and time. |
 | POST | `/api/discussions` | Create new discussion |
 | GET | `/api/discussions/active` | List the IDs of runs still running, newest first |
-| DELETE | `/api/discussions/:runId` | Cancel running discussion. The model call in progress is stopped and the run ends as `cancelled`; tokens already used still count. |
+| DELETE | `/api/discussions/:runId` | Cancel running discussion. The model call in progress is stopped and the run ends as `cancelled`; tokens already used still count. A run that has already finished answers 409. |
 | GET | `/api/discussions/:runId/stream` | SSE event stream |
 | POST | `/api/discussions/:runId/input` | Provide input during pause |
 | GET | `/api/runs` | List runs (paginated) |

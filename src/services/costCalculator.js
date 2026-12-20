@@ -107,18 +107,48 @@ function splitUsageByModel(model, usage, modelUsage) {
   return [[model, rest], ...parts];
 }
 
+// The models among a run's calls that used tokens but have no price on record
+// (for example an agent set to a model the table does not list). Their tokens
+// are not in the run's cost, so the cost is only part of what was spent.
+function unpricedModels(model, usage, modelUsage) {
+  return splitUsageByModel(model, usage, modelUsage)
+    .filter(([m, u]) => u && ((u.input_tokens || 0) + (u.output_tokens || 0)) > 0 && !getModelPricing(m))
+    .map(([m]) => m || "unknown model");
+}
+
 // What a whole run cost, each call at the price of the model that served it.
+// unpricedModels is set when some calls were on a model with no price: the
+// cost then leaves their tokens out (see formatRunCost).
 function calculateRunCost(model, usage, modelUsage) {
   const parts = splitUsageByModel(model, usage, modelUsage);
-  if (parts.length <= 1) return calculateCost(model, usage);
-  const sum = { inputCost: 0, outputCost: 0, totalCost: 0 };
-  for (const [m, u] of parts) {
-    const cost = calculateCost(m, u);
-    sum.inputCost += cost.inputCost;
-    sum.outputCost += cost.outputCost;
+  let result;
+  if (parts.length <= 1) {
+    result = calculateCost(model, usage);
+  } else {
+    const sum = { inputCost: 0, outputCost: 0, totalCost: 0 };
+    for (const [m, u] of parts) {
+      const cost = calculateCost(m, u);
+      sum.inputCost += cost.inputCost;
+      sum.outputCost += cost.outputCost;
+    }
+    const round = (n) => Math.round(n * 1_000_000) / 1_000_000;
+    result = { inputCost: round(sum.inputCost), outputCost: round(sum.outputCost), totalCost: round(sum.inputCost + sum.outputCost) };
   }
-  const round = (n) => Math.round(n * 1_000_000) / 1_000_000;
-  return { inputCost: round(sum.inputCost), outputCost: round(sum.outputCost), totalCost: round(sum.inputCost + sum.outputCost) };
+  const unpriced = unpricedModels(model, usage, modelUsage);
+  if (unpriced.length > 0) result.unpricedModels = unpriced;
+  return result;
+}
+
+// A run's cost as one line: "~$0.22"; "~$0.22 + gpt-5 tokens not priced" when
+// some calls were on a model with no price on record; "not available (gpt-5
+// tokens not priced)" when none had a price; "" when nothing was spent.
+// `escapeName` escapes the model names (they are free text) for Markdown or HTML.
+function formatRunCost(cost, escapeName = (name) => name) {
+  if (!cost) return "";
+  const unpriced = Array.isArray(cost.unpricedModels) ? cost.unpricedModels : [];
+  const note = unpriced.length > 0 ? `${unpriced.map((m) => escapeName(m)).join(", ")} tokens not priced` : "";
+  if (cost.totalCost > 0) return note ? `${formatCost(cost.totalCost)} + ${note}` : formatCost(cost.totalCost);
+  return note ? `not available (${note})` : "";
 }
 
 function estimateRunCost(model, topicLength, rounds, agentCount) {
@@ -172,4 +202,4 @@ function formatCost(cost) {
   return `~$${cost.toFixed(2)}`;
 }
 
-module.exports = { PRICING, LONG_PROMPT_PRICING, LONG_PROMPT_TOKENS, getModelPricing, calculateCost, calculateRunCost, splitUsageByModel, estimateRunCost, formatCost };
+module.exports = { PRICING, LONG_PROMPT_PRICING, LONG_PROMPT_TOKENS, getModelPricing, calculateCost, calculateRunCost, unpricedModels, splitUsageByModel, estimateRunCost, formatCost, formatRunCost };

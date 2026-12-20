@@ -160,4 +160,99 @@ describe("Agent retry in orchestrator", () => {
     assert.ok(errorResponses.length > 0, "Should have agent-responses with error field");
     assert.ok(errorResponses[0].error.includes("Invalid API key"));
   });
+
+  it("when every agent fails, the run's error counts the tries each one repeated", async () => {
+    let agentCalls = 0;
+    const mockService = {
+      generate: async ({ userPrompt }) => {
+        if (/title/i.test(userPrompt || "")) return { text: "A title", usage: null };
+        agentCalls += 1;
+        const error = new Error("OpenAI did not answer after 3 tries (HTTP 500).");
+        error.statusCode = 500;
+        throw error;
+      }
+    };
+
+    const { DiscussionOrchestrator } = require("../src/orchestrator/discussionOrchestrator");
+    const orch = new DiscussionOrchestrator({
+      store,
+      openaiService: mockService,
+      defaultModel: "test-model",
+      fullConfig: { agentRetries: 1, agentRetryDelayMs: 5 }
+    });
+
+    const emitter = new EventEmitter();
+    emitter.setMaxListeners(30);
+    const errors = [];
+    emitter.on("run-error", (d) => errors.push(d.message));
+
+    let thrown = null;
+    try {
+      await orch.runDiscussion({
+        topic: "every agent fails",
+        title: "every agent fails",
+        rounds: 2,
+        settings: { autoMemory: false, streaming: false, contextCompression: false },
+        emitter
+      });
+    } catch (error) {
+      thrown = error;
+    }
+
+    assert.ok(thrown, "the run should fail");
+    // Three agents, each tried twice (one repeat).
+    assert.equal(agentCalls, 6);
+    assert.match(thrown.message, /^No agent could reach the model in round 1: OpenAI did not answer after 3 tries \(HTTP 500\); all of that was repeated 1 more time$/);
+    assert.equal(errors[0], thrown.message);
+  });
+
+  it("each reply event carries the model that served it and the run's totals so far, by model", async () => {
+    // The agents' calls are served by a model with no price on record; the run's own model is priced.
+    const mockService = {
+      generate: async ({ override }) => ({
+        text: "Position:\nA reply",
+        usage: { input_tokens: 100, output_tokens: 50, total_tokens: 150 },
+        model: override && override.model === "gpt-4.1-mini" ? "gpt-5" : (override && override.model)
+      })
+    };
+
+    const { DiscussionOrchestrator } = require("../src/orchestrator/discussionOrchestrator");
+    const orch = new DiscussionOrchestrator({
+      store,
+      openaiService: mockService,
+      defaultModel: "gpt-4.1-mini",
+      fullConfig: { agentRetries: 0, agentRetryDelayMs: 5 }
+    });
+
+    const emitter = new EventEmitter();
+    emitter.setMaxListeners(30);
+    const replies = [];
+    emitter.on("agent-response", (d) => replies.push(d));
+    let complete = null;
+    emitter.on("run-complete", (d) => { complete = d; });
+
+    await orch.runDiscussion({
+      topic: "live cost",
+      title: "live cost",
+      rounds: 2,
+      settings: { autoMemory: false, streaming: false, contextCompression: false },
+      emitter
+    });
+
+    assert.equal(replies.length, 3);
+    for (const reply of replies) {
+      assert.equal(reply.model, "gpt-5");
+      assert.equal(reply.runModel, "gpt-4.1-mini");
+    }
+    // Totals grow with each reply and are copies, not the live object.
+    const totals = replies.map((r) => r.runTokenUsage.total_tokens);
+    assert.deepEqual(totals, [...totals].sort((a, b) => a - b));
+    assert.ok(totals[2] >= 450);
+    // The three replies were on gpt-5 (the title call before them is the run's own).
+    assert.equal(replies[2].runModelUsage["gpt-5"].total_tokens, 450);
+    assert.notEqual(replies[0].runTokenUsage.total_tokens, replies[2].runTokenUsage.total_tokens);
+    // The end of the run carries the same split, for the page's final figures.
+    assert.equal(complete.runModel, "gpt-4.1-mini");
+    assert.ok(complete.runModelUsage["gpt-5"].total_tokens >= 450);
+  });
 });

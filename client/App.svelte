@@ -2,7 +2,9 @@
   import { onMount } from "svelte";
   import { api } from "./lib/api.js";
   import { connectSSE } from "./lib/sse.js";
-  import { agents, historyRuns, templates, activeRunId, statusText } from "./stores.js";
+  import { agents, historyRuns, templates, activeRunId, statusText, sseRounds, liveTokens, liveModelUsage, liveTitle, currentModel } from "./stores.js";
+  import { runToReattach, mergeFinishedRounds } from "./lib/runSession.js";
+  import { usageTotals } from "./lib/costs.js";
 
   import TopBar from "./components/TopBar.svelte";
   import Toast from "./components/Toast.svelte";
@@ -30,15 +32,33 @@
       // Initial load failed — app still usable
     }
 
-    // Reconnect to the running run if the page was refreshed. The server lists
-    // only runs still running, newest first.
+    // Reconnect to the run this tab started, if the page was refreshed while it
+    // was still running. Another user's run on the same server is left alone.
     let reconnected = false;
     try {
       const active = await api.getActiveRuns();
-      if (active.activeRunIds?.length > 0) {
-        $activeRunId = active.activeRunIds[0];
-        connectSSE($activeRunId);
+      const runId = runToReattach(active.activeRunIds);
+      if (runId) {
+        $activeRunId = runId;
+        connectSSE(runId);
         reconnected = true;
+        // The stream only carries what happens from now on: show what the run
+        // has already saved (its title, finished rounds and tokens so far).
+        try {
+          const saved = (await api.getRun(runId)).run;
+          if (saved && $activeRunId === runId) {
+            $sseRounds = mergeFinishedRounds(saved.roundMessages, $sseRounds);
+            $liveTitle = saved.title || saved.topic || "";
+            if (!$currentModel) $currentModel = saved.metadata?.model || "";
+            // A reply that came in meanwhile brought newer totals: keep those.
+            if (!($liveTokens.total_tokens > 0) && saved.metadata?.tokenUsage) {
+              $liveTokens = usageTotals(saved.metadata.tokenUsage);
+              $liveModelUsage = saved.metadata.modelUsage || {};
+            }
+          }
+        } catch {
+          // The rounds still to come are shown as they arrive
+        }
       }
     } catch {
       // No active runs

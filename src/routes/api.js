@@ -11,7 +11,7 @@ const { asyncRoute } = require("../middleware/asyncRoute");
 const { startRun, cancelRun, resumeRun, getPausedState, getRunEmitter, getRunFinal, getActiveRunIds, getActiveRunUserId } = require("../orchestrator/runManager");
 const { buildMarkdownExport, buildHtmlExport } = require("../services/exportBuilder");
 const { ResearchService } = require("../services/researchService");
-const { calculateCost, calculateRunCost, splitUsageByModel, estimateRunCost, formatCost } = require("../services/costCalculator");
+const { calculateCost, calculateRunCost, splitUsageByModel, estimateRunCost, formatCost, getModelPricing } = require("../services/costCalculator");
 const { EmbeddingService } = require("../services/embeddingService");
 const { indexAgentMemory } = require("../services/memoryIndex");
 const { SnapshotService } = require("../services/snapshotService");
@@ -211,6 +211,8 @@ router.get("/usage", async (req, res, next) => {
     const allRuns = result.runs || [];
 
     const totals = { input_tokens: 0, output_tokens: 0, total_tokens: 0, totalCost: 0, runCount: 0 };
+    // Models that used tokens but have no price on record: the costs leave them out.
+    const unpriced = new Set();
     const byModel = {};
     const byDay = {};
     const recentRuns = [];
@@ -229,11 +231,12 @@ router.get("/usage", async (req, res, next) => {
       totals.total_tokens += usage.total_tokens || 0;
       totals.totalCost += cost.totalCost;
       totals.runCount += 1;
+      for (const m of cost.unpricedModels || []) unpriced.add(m);
 
       // Per-model aggregation: a run that used two models counts under both.
       for (const [m, part] of splitUsageByModel(model, usage, run.modelUsage)) {
         if (!byModel[m]) {
-          byModel[m] = { input_tokens: 0, output_tokens: 0, total_tokens: 0, totalCost: 0, runCount: 0 };
+          byModel[m] = { input_tokens: 0, output_tokens: 0, total_tokens: 0, totalCost: 0, runCount: 0, priced: Boolean(getModelPricing(m)) };
         }
         byModel[m].input_tokens += part.input_tokens || 0;
         byModel[m].output_tokens += part.output_tokens || 0;
@@ -265,13 +268,15 @@ router.get("/usage", async (req, res, next) => {
           createdAt: run.createdAt,
           status: run.status,
           tokenUsage: usage,
-          cost: cost.totalCost
+          cost: cost.totalCost,
+          unpricedModels: cost.unpricedModels || []
         });
       }
     }
 
     // Round totals
     totals.totalCost = Math.round(totals.totalCost * 1_000_000) / 1_000_000;
+    totals.unpricedModels = [...unpriced];
     for (const m of Object.values(byModel)) {
       m.totalCost = Math.round(m.totalCost * 1_000_000) / 1_000_000;
     }
@@ -355,6 +360,9 @@ router.delete("/discussions/:runId", (req, res) => {
   const { runId } = req.params;
   assertActiveRunOwner(runId, req);
   const cancelled = cancelRun(runId);
+  if (cancelled === "finished") {
+    return res.status(409).json({ error: "This run has already finished; there was nothing to cancel." });
+  }
   if (!cancelled) {
     return res.status(404).json({ error: RUN_NOT_FOUND });
   }

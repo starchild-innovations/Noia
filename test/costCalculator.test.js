@@ -233,7 +233,7 @@ describe("a run where an agent used its own model", () => {
     assert.ok(Math.abs(clientRunCost("gpt-4.1-mini", usage, undefined) - 6) < 1e-9);
     const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "app.js"), "utf8");
     assert.match(app, /displayTokens\(usage, run\.metadata\.model, run\.metadata\.modelUsage\)/);
-    assert.match(app, /const cost = clientRunCost\(costModel, usage, modelUsage\);/);
+    assert.match(app, /runCostLabel\(clientRunCost\(costModel, usage, costModelUsage\), clientUnpricedModels\(costModel, usage, costModelUsage\)\)/);
   });
 });
 
@@ -252,5 +252,74 @@ describe("compareCostLabel (the cost line in the comparison view)", () => {
     assert.equal(compareCostLabel({}), "N/A");
     assert.equal(formatCost({ totalCost: 0 }), "");
     assert.equal(formatCost(0), "");
+  });
+});
+
+describe("a run where some calls were on a model with no price on record", () => {
+  const { unpricedModels, formatRunCost } = require("../src/services/costCalculator");
+  // The reviewer's case: the skeptic set to gpt-5, the rest of the run on gpt-4.1-mini.
+  const usage = { input_tokens: 300_000, output_tokens: 60_000, total_tokens: 360_000 };
+  const modelUsage = { "gpt-5": { input_tokens: 100_000, output_tokens: 20_000, total_tokens: 120_000 } };
+
+  it("says which models were left out of the cost, instead of counting them at $0 silently", () => {
+    const cost = calculateRunCost("gpt-4.1-mini", usage, modelUsage);
+    // 200K in / 40K out at gpt-4.1-mini (0.40 / 1.60); the gpt-5 tokens have no price.
+    assert.equal(cost.totalCost, 0.144);
+    assert.deepEqual(cost.unpricedModels, ["gpt-5"]);
+    assert.deepEqual(unpricedModels("gpt-4.1-mini", usage, modelUsage), ["gpt-5"]);
+    assert.equal(formatRunCost(cost), "~$0.14 + gpt-5 tokens not priced");
+  });
+
+  it("a whole run on an unpriced model is 'not available', not $0", () => {
+    const cost = calculateRunCost("gpt-5", usage, undefined);
+    assert.equal(cost.totalCost, 0);
+    assert.deepEqual(cost.unpricedModels, ["gpt-5"]);
+    assert.equal(formatRunCost(cost), "not available (gpt-5 tokens not priced)");
+  });
+
+  it("a priced run is unchanged: no unpricedModels field, the same cost line", () => {
+    const cost = calculateRunCost("gpt-4.1-mini", usage, { "gpt-5.4": modelUsage["gpt-5"] });
+    assert.equal(cost.unpricedModels, undefined);
+    assert.equal(formatRunCost(cost), formatCost(cost.totalCost));
+    assert.equal(formatRunCost({ totalCost: 0 }), "");
+    // An unpriced model with no tokens is not named.
+    assert.equal(calculateRunCost("gpt-4.1-mini", usage, { "gpt-5": { input_tokens: 0, output_tokens: 0 } }).unpricedModels, undefined);
+  });
+
+  it("the Markdown and HTML exports say the cost is partial, with the model name escaped", () => {
+    const { buildMarkdownExport, buildHtmlExport } = require("../src/services/exportBuilder");
+    const run = { id: "r2", topic: "t", title: "T", roundMessages: [], finalReport: "", metadata: { model: "gpt-4.1-mini", tokenUsage: usage, modelUsage } };
+    assert.match(buildMarkdownExport(run), /\*\*Cost:\*\* ~\$0\.14 \+ gpt-5 tokens not priced/);
+    assert.match(buildHtmlExport(run), /<strong>Cost:<\/strong> ~\$0\.14 \+ gpt-5 tokens not priced/);
+    const odd = { ...run, metadata: { ...run.metadata, modelUsage: { "<b>x</b>": modelUsage["gpt-5"] } } };
+    assert.match(buildHtmlExport(odd), /&lt;b&gt;x&lt;\/b&gt; tokens not priced/);
+  });
+
+  it("the page says the same (client and fallback page)", async () => {
+    const { clientRunCost, clientUnpricedModels, runCostLabel, compareCostLabel } = await import("../client/lib/costs.js");
+    const cost = clientRunCost("gpt-4.1-mini", usage, modelUsage);
+    assert.ok(Math.abs(cost - 0.144) < 1e-9);
+    assert.deepEqual(clientUnpricedModels("gpt-4.1-mini", usage, modelUsage), ["gpt-5"]);
+    assert.equal(runCostLabel(cost, ["gpt-5"]), "~$0.14 + gpt-5 tokens not priced");
+    assert.equal(runCostLabel(0, ["gpt-5"]), "not available (gpt-5 tokens not priced)");
+    assert.equal(runCostLabel(cost, []), "~$0.14");
+    // Before the first reply the run's model is not known yet: nothing is called unpriced.
+    assert.deepEqual(clientUnpricedModels("", usage, {}), []);
+    assert.equal(compareCostLabel({ totalCost: 0.144, unpricedModels: ["gpt-5"] }), "~$0.14 + gpt-5 tokens not priced");
+
+    // The fallback page has the same two functions, word for word apart from "export".
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const norm = (s) => s.replace(/\r\n/g, "\n");
+    const lib = norm(fs.readFileSync(path.join(__dirname, "..", "client", "lib", "costs.js"), "utf8"));
+    const app = norm(fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8"));
+    const body = (src, name) => {
+      const at = src.search(new RegExp(`^(?:export )?function ${name}\\(`, "m"));
+      assert.ok(at >= 0, name);
+      return src.slice(at, src.indexOf("\n}\n", at) + 2).replace(/^export /, "").replace(/^\s*\/\/.*\n/gm, "");
+    };
+    for (const name of ["pricingIdFor", "clientUnpricedModels", "runCostLabel"]) {
+      assert.equal(body(app, name), body(lib, name), name);
+    }
   });
 });

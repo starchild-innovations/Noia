@@ -2,6 +2,8 @@ const state = {
   currentRun: null,
   agents: [],
   liveTokens: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+  // The live run's calls on a model other than its own, for the live cost.
+  liveModelUsage: {},
   activeRunId: null,
   eventSource: null,
   currentModel: "",
@@ -85,17 +87,22 @@ const LONG_PROMPT_PRICING = {
 };
 const LONG_PROMPT_TOKENS = 100000;
 
+// The price-table entry for a model id, or null when it has none.
+function pricingIdFor(model) {
+  if (!model) return null;
+  const key = String(model).toLowerCase();
+  if (PRICING[key]) return key;
+  const keys = Object.keys(PRICING).sort((a, b) => b.length - a.length);
+  for (const prefix of keys) {
+    if (key.startsWith(prefix)) return prefix;
+  }
+  return null;
+}
+
 function clientCalculateCost(model, usage) {
   if (!model || !usage) return 0;
-  const key = model.toLowerCase();
-  let pricing = PRICING[key];
-  let pricingId = pricing ? key : null;
-  if (!pricing) {
-    const keys = Object.keys(PRICING).sort((a, b) => b.length - a.length);
-    for (const prefix of keys) {
-      if (key.startsWith(prefix)) { pricing = PRICING[prefix]; pricingId = prefix; break; }
-    }
-  }
+  const pricingId = pricingIdFor(model);
+  const pricing = pricingId ? PRICING[pricingId] : null;
   if (!pricing) return 0;
   const input = usage.input_tokens || 0;
   const output = usage.output_tokens || 0;
@@ -119,7 +126,8 @@ function compareCostLabel(cost, usage) {
   const total = typeof cost === "number" ? cost : cost.totalCost;
   if (typeof total !== "number" || !Number.isFinite(total)) return "N/A";
   if (total === 0) return usage && usage.total_tokens > 0 ? "N/A" : "$0.00";
-  return formatCost(total);
+  const unpriced = typeof cost === "object" && Array.isArray(cost.unpricedModels) ? cost.unpricedModels : [];
+  return unpriced.length > 0 ? `${formatCost(total)} + ${unpriced.join(", ")} tokens not priced` : formatCost(total);
 }
 
 const els = {
@@ -205,21 +213,65 @@ function wireEvents() {
   updateCostEstimate();
 }
 
+// Which running discussion this tab started (client/lib/runSession.js): a reload
+// reattaches to that run only, not to another user's run on a shared server.
+const MY_RUN_KEY = "noia.myRunId";
+
+function rememberMyRun(runId) {
+  try { if (runId) window.sessionStorage.setItem(MY_RUN_KEY, runId); } catch { /* storage off */ }
+}
+
+function forgetMyRun() {
+  try { window.sessionStorage.removeItem(MY_RUN_KEY); } catch { /* storage off */ }
+}
+
+function runToReattach(activeRunIds) {
+  let mine = null;
+  try { mine = window.sessionStorage.getItem(MY_RUN_KEY); } catch { /* storage off */ }
+  if (mine && Array.isArray(activeRunIds) && activeRunIds.includes(mine)) return mine;
+  if (mine) forgetMyRun();
+  return null;
+}
+
 // --- Item 2: Reconnect after page refresh ---
 async function checkActiveRuns() {
   try {
     const data = await fetchJson("/api/discussions/active");
-    const ids = data.activeRunIds || [];
-    if (ids.length > 0) {
-      const runId = ids[0];
+    const runId = runToReattach(data.activeRunIds || []);
+    if (runId) {
       state.activeRunId = runId;
+      setFormLocked(true); // shows the Cancel button, as starting a run does
       setRunningUI(runId);
+      // The stream only carries what happens from now on: first show what the
+      // run has already saved (its title, finished rounds and tokens so far).
+      try {
+        const saved = await fetchJson(`/api/runs/${encodeURIComponent(runId)}`);
+        if (saved.run && state.activeRunId === runId) showSavedPartOfRun(saved.run);
+      } catch { /* the rounds still to come are shown as they arrive */ }
       connectSSE(runId);
-      showToast("Reconnected to active discussion.");
+      showToast("Reconnected to your discussion.");
     }
   } catch {
     // No active runs or endpoint unavailable
   }
+}
+
+// A run still going, as far as it has been saved: its rounds and token count.
+function showSavedPartOfRun(run) {
+  renderRun(run);
+  toggleRunButtons(false); // no final report yet
+  const metaStrong = els.runMeta.querySelector("strong");
+  if (metaStrong) metaStrong.textContent = run.title || run.topic || run.id;
+  const usage = (run.metadata && run.metadata.tokenUsage) || {};
+  state.liveTokens = {
+    input_tokens: usage.input_tokens || 0,
+    output_tokens: usage.output_tokens || 0,
+    total_tokens: usage.total_tokens || 0,
+    long_input_tokens: usage.long_input_tokens || 0,
+    long_output_tokens: usage.long_output_tokens || 0
+  };
+  state.liveModelUsage = (run.metadata && run.metadata.modelUsage) || {};
+  state.currentModel = (run.metadata && run.metadata.model) || "";
 }
 
 async function onCreateRun(event) {
@@ -245,6 +297,7 @@ async function onCreateRun(event) {
   els.finalReport.classList.add("hidden");
   els.tokenSummary.classList.add("hidden");
   state.liveTokens = { input_tokens: 0, output_tokens: 0, total_tokens: 0 };
+  state.liveModelUsage = {};
   state.currentModel = "";
   els.costEstimate.classList.add("hidden");
 
@@ -281,6 +334,7 @@ async function onCreateRun(event) {
     });
 
     const runId = response.runId;
+    rememberMyRun(runId);
     state.activeRunId = runId;
     setRunningUI(runId);
     connectSSE(runId);
@@ -354,6 +408,7 @@ function connectSSE(runId) {
       const data = JSON.parse(e.data);
       const key = `${data.round}-${data.agentId}`;
       let card = streamingCards.get(key);
+      if (!currentRoundCard) currentRoundCard = appendRoundCard({ round: data.round, stage: "in progress" });
       if (!card && currentRoundCard) {
         const fragment = els.messageTemplate.content.cloneNode(true);
         const msgCard = fragment.querySelector(".msg-card");
@@ -396,10 +451,20 @@ function connectSSE(runId) {
         showFinalMarkdown(streamCard.querySelector(".msg-content"), data.content);
         addCutOffBadge(streamCard, data);
         streamingCards.delete(key);
-      } else if (currentRoundCard) {
+      } else {
+        if (!currentRoundCard) currentRoundCard = appendRoundCard({ round: data.round, stage: "in progress" });
         appendMessageToRound(currentRoundCard, data);
       }
-      if (data.tokenUsage) updateLiveTokens(data.tokenUsage);
+      // The server sends the run's totals so far, split by model, so the live
+      // cost counts each call at the price of the model that served it.
+      if (data.runTokenUsage) {
+        if (data.runModel) state.currentModel = data.runModel;
+        state.liveModelUsage = data.runModelUsage || {};
+        state.liveTokens = { ...data.runTokenUsage };
+        displayTokens(state.liveTokens);
+      } else if (data.tokenUsage) {
+        updateLiveTokens(data.tokenUsage);
+      }
     } catch {
       // SSE error handling hardening
     }
@@ -434,7 +499,8 @@ function connectSSE(runId) {
       showFinalMarkdown(els.finalReport, data.report);
       els.finalReport.classList.remove("hidden");
       toggleRunButtons(true);
-      if (data.tokenUsage) displayTokens(data.tokenUsage);
+      if (data.runModelUsage) state.liveModelUsage = data.runModelUsage;
+      if (data.tokenUsage) displayTokens(data.tokenUsage, data.runModel, data.runModelUsage);
     } catch {
       // SSE error handling hardening
     }
@@ -495,7 +561,8 @@ function connectSSE(runId) {
   source.addEventListener("run-complete", (e) => {
     try {
       const data = JSON.parse(e.data);
-      if (data.tokenUsage) displayTokens(data.tokenUsage);
+      forgetMyRun();
+      if (data.tokenUsage) displayTokens(data.tokenUsage, data.runModel, data.runModelUsage);
       loadRunById(runId);
     } catch {
       // Item 3: SSE error handling hardening
@@ -506,6 +573,7 @@ function connectSSE(runId) {
   });
 
   source.addEventListener("run-cancelled", () => {
+    forgetMyRun();
     finishRun();
     showToast("Discussion cancelled.");
     loadHistory();
@@ -514,8 +582,11 @@ function connectSSE(runId) {
   source.addEventListener("error", (e) => {
     try {
       const data = JSON.parse(e.data);
+      forgetMyRun(); // the server said the run failed
       showToast(data.message || "Discussion failed.", "error");
     } catch {
+      // The connection dropped (a reload does this too): the run may still be
+      // going, and a reload reattaches to it.
       showToast("Discussion failed or connection lost.", "error");
     }
     finishRun();
@@ -892,13 +963,41 @@ function clientRunCost(model, usage, modelUsage) {
   return total + clientCalculateCost(model, rest);
 }
 
+// The models among a run's calls that used tokens but have no price on record
+// (client/lib/costs.js clientUnpricedModels): the cost leaves their tokens out.
+function clientUnpricedModels(model, usage, modelUsage) {
+  if (!usage) return [];
+  const rest = { ...usage };
+  const out = [];
+  const used = (u) => u && ((u.input_tokens || 0) + (u.output_tokens || 0)) > 0;
+  for (const [other, part] of Object.entries(modelUsage || {})) {
+    if (!part || other === model) continue;
+    for (const field of ["input_tokens", "output_tokens"]) {
+      if (rest[field] !== undefined) rest[field] = Math.max(0, (rest[field] || 0) - (part[field] || 0));
+    }
+    if (used(part) && !pricingIdFor(other)) out.push(other);
+  }
+  if (model && used(rest) && !pricingIdFor(model)) out.unshift(model);
+  return out;
+}
+
+// "~$0.22", "~$0.22 + gpt-5 tokens not priced", "not available (...)" or "".
+function runCostLabel(cost, unpriced) {
+  const note = unpriced && unpriced.length > 0 ? `${unpriced.join(", ")} tokens not priced` : "";
+  const text = formatCost(cost);
+  if (text) return note ? `${text} + ${note}` : text;
+  return note ? `not available (${note})` : "";
+}
+
 function displayTokens(usage, model, modelUsage) {
   els.tokenTotal.textContent = (usage.total_tokens || 0).toLocaleString();
   els.tokenInput.textContent = (usage.input_tokens || 0).toLocaleString();
   els.tokenOutput.textContent = (usage.output_tokens || 0).toLocaleString();
   const costModel = model || state.currentModel || "";
-  const cost = clientRunCost(costModel, usage, modelUsage);
-  els.tokenCost.textContent = cost > 0 ? ` | Cost: ${formatCost(cost)}` : "";
+  // A saved run passes its own model and modelUsage; the live run uses state's.
+  const costModelUsage = model ? (modelUsage || {}) : state.liveModelUsage;
+  const label = runCostLabel(clientRunCost(costModel, usage, costModelUsage), clientUnpricedModels(costModel, usage, costModelUsage));
+  els.tokenCost.textContent = label ? ` | Cost: ${label}` : "";
   els.tokenSummary.classList.remove("hidden");
 }
 

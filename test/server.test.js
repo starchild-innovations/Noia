@@ -77,6 +77,20 @@ function listen(app) {
   });
 }
 
+// Runs fn against a second copy of the app (same data), so the runs it starts
+// do not count toward the main app's limit of 10 discussion starts a minute.
+async function withOwnApp(fn) {
+  const own = await listen(createApp());
+  const mainUrl = baseUrl;
+  baseUrl = `http://127.0.0.1:${own.address().port}`;
+  try {
+    await fn();
+  } finally {
+    baseUrl = mainUrl;
+    await new Promise((r) => own.close(r));
+  }
+}
+
 describe("Server", () => {
   before(async () => {
     stub = await startStubProvider();
@@ -285,6 +299,46 @@ describe("Server", () => {
     assert.equal(res.body.totals.runCount, 3);
     assert.ok(res.body.recentRuns.some((r) => r.status === "cancelled" && r.tokenUsage.total_tokens > 0));
   });
+
+  it("an agent on a model with no price on record: the run, export and usage say the cost leaves it out", () => withOwnApp(async () => {
+    stub.reset();
+    assert.equal((await call("PUT", "/api/agents/skeptical-reviewer/config", { model: "gpt-5" })).status, 200);
+    try {
+      const res = await call("POST", "/api/discussions", { topic: "An agent on an unpriced model", rounds: 2 });
+      assert.equal(res.status, 202, res.text);
+      const { run } = await waitForStatus(res.body.runId, ["completed", "failed"]);
+      assert.equal(run.metadata.status, "completed", run.metadata.error);
+      assert.ok(run.metadata.modelUsage["gpt-5"].total_tokens > 0);
+
+      const loaded = await call("GET", `/api/runs/${run.id}`);
+      assert.deepEqual(loaded.body.cost.unpricedModels, ["gpt-5"]);
+      assert.ok(loaded.body.cost.totalCost > 0, "the priced calls still count");
+
+      const md = await call("GET", `/api/runs/${run.id}/export/md`);
+      assert.match(md.text, /\*\*Cost:\*\* ~\$[0-9.]+ \+ gpt-5 tokens not priced/);
+
+      const usage = await call("GET", "/api/usage");
+      assert.equal(usage.body.byModel["gpt-5"].priced, false);
+      assert.equal(usage.body.byModel["gpt-4.1-mini"].priced, true);
+      assert.deepEqual(usage.body.totals.unpricedModels, ["gpt-5"]);
+      assert.deepEqual(usage.body.recentRuns.find((r) => r.id === run.id).unpricedModels, ["gpt-5"]);
+    } finally {
+      await call("PUT", "/api/agents/skeptical-reviewer/config", { model: "" });
+    }
+  }));
+
+  it("cancelling a run that has already finished says so, instead of 'cancellation requested'", () => withOwnApp(async () => {
+    stub.reset();
+    const res = await call("POST", "/api/discussions", { topic: "Finished before Cancel", rounds: 2 });
+    assert.equal(res.status, 202, res.text);
+    await waitForStatus(res.body.runId, ["completed", "failed"]);
+    await sleep(50);
+    const late = await call("DELETE", `/api/discussions/${res.body.runId}`);
+    assert.equal(late.status, 409);
+    assert.match(late.body.error, /already finished/);
+    // A run that never existed is still a 404.
+    assert.equal((await call("DELETE", "/api/discussions/no-such-run")).status, 404);
+  }));
 
   // ── With REQUIRE_AUTH=true ──
 

@@ -67,9 +67,12 @@ function startRun(runId, orchestrator, params) {
   return emitter;
 }
 
+// true when the run was cancelled; "finished" when it had already ended (its
+// entry is kept a short while after); false when there is no such run.
 function cancelRun(runId) {
   const entry = activeRuns.get(runId);
   if (!entry) return false;
+  if (entry.finished) return "finished";
   entry.cancel();
   return true;
 }

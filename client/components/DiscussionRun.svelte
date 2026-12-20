@@ -1,6 +1,6 @@
 <script>
-  import { currentRun, activeRunId, sseRounds, sseFinalReport, liveTokens, currentModel, sseResearchSources } from "../stores.js";
-  import { clientRunCost, formatCost } from "../lib/costs.js";
+  import { currentRun, activeRunId, sseRounds, sseFinalReport, liveTokens, liveModelUsage, liveTitle, currentModel, sseResearchSources } from "../stores.js";
+  import { clientRunCost, clientUnpricedModels, runCostLabel } from "../lib/costs.js";
   import { describeCutOffs } from "../lib/utils.js";
   import { api } from "../lib/api.js";
   import { addToast } from "../lib/toastManager.js";
@@ -15,7 +15,9 @@
   $: finalText = run?.finalReport || $sseFinalReport;
   $: tokenUsage = run?.metadata?.tokenUsage || $liveTokens;
   $: model = run?.metadata?.model || $currentModel;
-  $: cost = clientRunCost(model, tokenUsage, run?.metadata?.modelUsage);
+  // During a run, the calls served by an agent's own model come in liveModelUsage.
+  $: modelUsage = run ? run.metadata?.modelUsage : $liveModelUsage;
+  $: costLabel = runCostLabel(clientRunCost(model, tokenUsage, modelUsage), clientUnpricedModels(model, tokenUsage, modelUsage));
   $: hasTokens = tokenUsage.total_tokens > 0;
   $: runId = run?.id || $activeRunId;
   $: evalMetrics = run?.metadata?.evaluationMetrics;
@@ -69,8 +71,8 @@
   </div>
 {:else if $activeRunId}
   <div class="run-meta">
-    <strong>Running...</strong><br />
-    <span>{$activeRunId}</span>
+    <strong>{$liveTitle || "Running..."}</strong><br />
+    <span>{$activeRunId}</span>{#if $liveTitle}<br /><span>Status: running</span>{/if}
   </div>
 {:else}
   <div class="run-meta empty">Start or load a session to view discussion rounds.</div>
@@ -80,8 +82,8 @@
   <div class="token-summary">
     Tokens: <strong>{tokenUsage.total_tokens.toLocaleString()}</strong> total
     ({tokenUsage.input_tokens.toLocaleString()} in / {tokenUsage.output_tokens.toLocaleString()} out)
-    {#if cost > 0}
-      <span> | Cost: {formatCost(cost)}</span>
+    {#if costLabel}
+      <span> | Cost: {costLabel}</span>
     {/if}
   </div>
 {/if}

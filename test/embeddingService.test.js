@@ -76,3 +76,48 @@ describe("truncateEmbedding", () => {
     assert.strictEqual(result[0], 0.12);
   });
 });
+
+// Against a local stand-in for the OpenAI API (no network access).
+describe("EmbeddingService requests", () => {
+  const { before, after } = require("node:test");
+  const { EmbeddingService } = require("../src/services/embeddingService");
+  const { startStubProvider } = require("./helpers/stubProvider");
+  let stub;
+  let savedBaseUrl;
+
+  before(async () => {
+    stub = await startStubProvider();
+    savedBaseUrl = process.env.OPENAI_BASE_URL;
+    process.env.OPENAI_BASE_URL = stub.baseUrl;
+  });
+
+  after(async () => {
+    if (savedBaseUrl === undefined) delete process.env.OPENAI_BASE_URL;
+    else process.env.OPENAI_BASE_URL = savedBaseUrl;
+    await stub.close();
+  });
+
+  it("the library's own retries are off and a hung call is given up after 30 seconds", () => {
+    const service = new EmbeddingService({ apiKey: "sk-test" });
+    assert.strictEqual(service.client.maxRetries, 0);
+    assert.strictEqual(service.client.timeout, 30000);
+  });
+
+  it("returns the embedding when the provider answers", async () => {
+    stub.reset();
+    const service = new EmbeddingService({ apiKey: "sk-test" });
+    assert.ok(Array.isArray(await service.embed("a topic")));
+    assert.strictEqual(stub.embeddingCalls.length, 1);
+  });
+
+  it("sends a failing request once, not three times", async () => {
+    for (const status of [429, 500]) {
+      stub.reset();
+      stub.fail("embeddings", status);
+      const service = new EmbeddingService({ apiKey: "sk-test" });
+      await assert.rejects(service.embed("a topic"));
+      await assert.rejects(service.embedBatch(["one", "two"]));
+      assert.strictEqual(stub.embeddingCalls.length, 2, `HTTP ${status}: one request per call`);
+    }
+  });
+});

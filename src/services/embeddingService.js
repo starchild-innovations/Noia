@@ -1,11 +1,19 @@
 const OpenAI = require("openai");
 const { logger } = require("../utils/logger");
 
+const EMBEDDING_TIMEOUT_MS = 30000;
+
 class EmbeddingService {
   constructor(openaiConfig) {
     this.config = openaiConfig;
     this.model = openaiConfig.embeddingModel || "text-embedding-3-small";
-    this.client = openaiConfig.apiKey ? new OpenAI({ apiKey: openaiConfig.apiKey }) : null;
+    // Each embedding request is sent once (maxRetries 0), as for the chat calls:
+    // every caller carries on without the embedding when the call fails. The
+    // SDK's default wait is 10 minutes; an embedding normally answers in a second
+    // or two, so one that hangs is given up after 30 seconds.
+    this.client = openaiConfig.apiKey
+      ? new OpenAI({ apiKey: openaiConfig.apiKey, maxRetries: 0, timeout: EMBEDDING_TIMEOUT_MS })
+      : null;
   }
 
   isAvailable() {

@@ -7,6 +7,10 @@ export const currentModel = writable("");
 
 // Live streaming
 export const liveTokens = writable({ input_tokens: 0, output_tokens: 0, total_tokens: 0 });
+// The live run's calls on a model other than its own (an agent's model setting),
+// for the live cost; the run's title once it is known.
+export const liveModelUsage = writable({});
+export const liveTitle = writable("");
 export const sseRounds = writable([]);
 export const sseFinalReport = writable("");
 export const sseIsPaused = writable(false);

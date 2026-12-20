@@ -62,6 +62,9 @@
           <div class="summary-card">
             <span class="card-label">Total Cost</span>
             <span class="card-value cost">{fmtCost(data.totals.totalCost)}</span>
+            {#if data.totals.unpricedModels?.length > 0}
+              <span class="card-label">Leaves out {data.totals.unpricedModels.join(", ")}: no price on record</span>
+            {/if}
           </div>
           <div class="summary-card">
             <span class="card-label">Total Tokens</span>
@@ -100,7 +103,7 @@
                     <td class="model-name">{model}</td>
                     <td>{stats.runCount}</td>
                     <td>{fmtTokens(stats.total_tokens)}</td>
-                    <td class="cost">{fmtCost(stats.totalCost)}</td>
+                    <td class="cost">{stats.priced === false ? "not priced" : fmtCost(stats.totalCost)}</td>
                   </tr>
                 {/each}
               </tbody>
@@ -141,7 +144,7 @@
                     <td class="run-title" title={run.topic}>{run.title || run.topic?.slice(0, 40) || run.id}</td>
                     <td class="model-name">{run.model}</td>
                     <td>{fmtTokens(run.tokenUsage?.total_tokens)}</td>
-                    <td class="cost">{fmtCost(run.cost)}</td>
+                    <td class="cost">{run.unpricedModels?.length > 0 ? (run.cost > 0 ? `${fmtCost(run.cost)} + not priced` : "not priced") : fmtCost(run.cost)}</td>
                     <td class="run-date">{run.createdAt?.slice(0, 10)}</td>
                   </tr>
                 {/each}
