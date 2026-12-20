@@ -1,6 +1,6 @@
-const { describe, it } = require("node:test");
+const { describe, it, before, after } = require("node:test");
 const assert = require("node:assert/strict");
-const { cosineSimilarity, chunkMemory, truncateEmbedding } = require("../src/services/embeddingService");
+const { EmbeddingService, cosineSimilarity, chunkMemory, truncateEmbedding } = require("../src/services/embeddingService");
 
 describe("cosineSimilarity", () => {
   it("returns 1 for identical vectors", () => {
@@ -82,6 +82,7 @@ describe("EmbeddingService requests", () => {
   const { before, after } = require("node:test");
   const { EmbeddingService } = require("../src/services/embeddingService");
   const { startStubProvider } = require("./helpers/stubProvider");
+  const { RunCancelledError } = require("../src/services/cancellation");
   let stub;
   let savedBaseUrl;
 
@@ -106,8 +107,12 @@ describe("EmbeddingService requests", () => {
   it("returns the embedding when the provider answers", async () => {
     stub.reset();
     const service = new EmbeddingService({ apiKey: "sk-test" });
+    // (The stand-in answers with plain numbers where the library asked for
+    // base64, so only the shape of the result is checked here.)
     assert.ok(Array.isArray(await service.embed("a topic")));
-    assert.strictEqual(stub.embeddingCalls.length, 1);
+    assert.strictEqual((await service.embedBatch(["one", "two"])).length, 2);
+    assert.strictEqual(stub.embeddingCalls.length, 2);
+    assert.deepStrictEqual(stub.embedded, ["a topic", "one", "two"]);
   });
 
   it("sends a failing request once, not three times", async () => {
@@ -119,5 +124,36 @@ describe("EmbeddingService requests", () => {
       await assert.rejects(service.embedBatch(["one", "two"]));
       assert.strictEqual(stub.embeddingCalls.length, 2, `HTTP ${status}: one request per call`);
     }
+  });
+
+  it("gives up on a provider that never answers, without sending the request again", async () => {
+    stub.reset();
+    stub.hold("embeddings");
+    const service = new EmbeddingService({ apiKey: "sk-test", timeoutMs: 200 });
+    const started = Date.now();
+    await assert.rejects(service.embed("a topic"));
+    assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+    assert.strictEqual(stub.embeddingCalls.length, 1);
+    stub.release();
+  });
+
+  it("stops a request in flight when the discussion is cancelled", async () => {
+    stub.reset();
+    stub.hold("embeddings");
+    const service = new EmbeddingService({ apiKey: "sk-test" });
+    const controller = new AbortController();
+    const arrived = stub.waitFor("embeddings");
+    const pending = service.embedBatch(["one"], { signal: controller.signal });
+    const call = await arrived;
+    const started = Date.now();
+    controller.abort();
+    await assert.rejects(pending, RunCancelledError);
+    assert.ok(Date.now() - started < 1000);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.strictEqual(call.aborted, true);
+    // Already cancelled: nothing is sent at all.
+    await assert.rejects(service.embed("again", { signal: controller.signal }), RunCancelledError);
+    assert.strictEqual(stub.embeddingCalls.length, 1);
+    stub.release();
   });
 });

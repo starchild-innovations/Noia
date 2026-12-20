@@ -3,6 +3,8 @@
   import { agentCssClass, escapeHtml } from "../lib/utils.js";
   import { api } from "../lib/api.js";
   import { addToast } from "../lib/toastManager.js";
+  import { onMount } from "svelte";
+  import { loadAnnotations, forgetAnnotations, annotationsFor, mergeAnnotations } from "../lib/annotations.js";
 
   export let message;
   export let runId;
@@ -30,10 +32,17 @@
     }
   }
 
+  // Notes saved earlier: before a reload, or on a run opened from the history.
+  onMount(async () => {
+    const saved = annotationsFor(await loadAnnotations(runId), round, message.agentId);
+    if (saved.length > 0) annotations = mergeAnnotations(saved, annotations);
+  });
+
   async function saveAnnotation() {
     if (!annotationText.trim()) return;
     try {
       const result = await api.addAnnotation(runId, { round, agentId: message.agentId, text: annotationText.trim() });
+      forgetAnnotations(runId);
       annotations = [...annotations, result.annotation];
       annotationText = "";
       showAnnotationForm = false;
@@ -45,6 +54,7 @@
   async function deleteAnnotation(annId) {
     try {
       await api.deleteAnnotation(runId, annId);
+      forgetAnnotations(runId);
       annotations = annotations.filter((a) => a.id !== annId);
     } catch (error) {
       addToast(error.message || "Failed to delete annotation.", "error");

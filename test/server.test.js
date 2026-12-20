@@ -421,4 +421,51 @@ describe("Server", () => {
       await new Promise((r) => second.close(r));
     }
   });
+
+  // ── Embedding calls and re-evaluation ──
+
+  it("Cancel while an embedding call hangs ends the run at once", async () => {
+    stub.reset();
+    stub.hold("embeddings");
+    // A fresh app: the one above has used most of its allowance of new discussions.
+    const second = await listen(createApp());
+    const saved = baseUrl;
+    baseUrl = `http://127.0.0.1:${second.address().port}`;
+    try {
+      const embeddingCall = stub.waitFor("embeddings");
+      const res = await call("POST", "/api/discussions", { topic: "Cancelled while an embedding call hangs", rounds: 2 });
+      assert.equal(res.status, 202, res.text);
+      const held = await embeddingCall;
+      await sleep(100);
+
+      assert.equal((await call("DELETE", `/api/discussions/${res.body.runId}`)).status, 200);
+      const { run, ms } = await waitForStatus(res.body.runId, ["cancelled", "completed", "failed"], {}, 4000);
+      assert.equal(run.metadata.status, "cancelled");
+      assert.ok(ms < 2000, `cancel took ${ms} ms`);
+
+      await sleep(150);
+      assert.equal(held.aborted, true, "the embedding request in flight was not stopped");
+      assert.equal(stub.embeddingCalls.length, 1, "the embedding request was sent once");
+      assert.ok(!stub.calls.some((c) => c.kind === "agent"), "no agent was called after the cancel");
+    } finally {
+      stub.release();
+      baseUrl = saved;
+      await new Promise((r) => second.close(r));
+    }
+  });
+
+  it("an evaluation re-run through the API is added to the run's tokens and cost", async () => {
+    stub.reset();
+    const list = await call("GET", "/api/runs");
+    const done = list.body.runs.find((r) => r.status === "completed");
+    assert.ok(done, "no completed run to evaluate");
+    const before = (await call("GET", `/api/runs/${done.id}`)).body.run.metadata.tokenUsage.total_tokens;
+
+    const res = await call("POST", `/api/runs/${done.id}/evaluate`);
+    assert.equal(res.status, 200, res.text);
+    const modelCalls = stub.calls.length; // claims and graph calls, 150 tokens each in the stub
+    assert.ok(modelCalls >= 2, `expected claim and graph calls, saw ${modelCalls}`);
+    const after = (await call("GET", `/api/runs/${done.id}`)).body.run.metadata.tokenUsage.total_tokens;
+    assert.equal(after, before + modelCalls * 150);
+  });
 });

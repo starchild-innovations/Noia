@@ -1,5 +1,5 @@
-// What the two pages do after a reload: the built page's helpers
-// (client/lib/runSession.js) and the plain page (public/app.js).
+// What the two pages do after a reload and when a template is saved: the built
+// page's helpers (client/lib) and the plain page (public/app.js).
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -147,5 +147,112 @@ describe("Reattaching after a reload (plain page)", () => {
     assert.match(onError.slice(0, onError.indexOf("} catch")), /forgetMyRun\(\);/);
     assert.doesNotMatch(onError.slice(onError.indexOf("} catch"), onError.indexOf("finishRun")), /forgetMyRun/);
     assert.match(pageFunction(app, "onCreateRun"), /rememberMyRun\(runId\);/);
+  });
+});
+
+describe("Saving a template with a stages field that cannot be read", () => {
+  function plainPageSave(stagesText) {
+    const app = read("public/app.js");
+    const seen = { requests: [], toasts: [], prompts: 0 };
+    const save = new Function(
+      "document", "prompt", "fetchJson", "showToast", "els", "loadTemplates",
+      `${pageFunction(app, "readStagesField")}\n${pageFunction(app, "onSaveTemplate")}\nreturn onSaveTemplate;`
+    )(
+      { getElementById: (id) => (id === "stagesInput" ? { value: stagesText } : { checked: false }) },
+      () => { seen.prompts += 1; return "My template"; },
+      async (url, options) => { seen.requests.push({ url, body: JSON.parse(options.body) }); return {}; },
+      (message, kind) => seen.toasts.push({ message, kind }),
+      { topicInput: { value: "A topic" }, roundsInput: { value: "4" } },
+      async () => {}
+    );
+    return save().then(() => seen);
+  }
+
+  it("the plain page saves nothing and says why", async () => {
+    for (const broken of ['[{"name": "debate"', '{"name": "debate"}', "debate, review"]) {
+      const seen = await plainPageSave(broken);
+      assert.deepEqual(seen.requests, [], broken);
+      assert.equal(seen.prompts, 0, "it must not ask for a name first");
+      assert.equal(seen.toasts.length, 1);
+      assert.equal(seen.toasts[0].kind, "error");
+      assert.match(seen.toasts[0].message, /^Not saved: the stages field is not a valid JSON list/);
+    }
+  });
+
+  it("the plain page still saves readable stages, and a template with none", async () => {
+    const withStages = await plainPageSave('[{"name": "debate"}]');
+    assert.equal(withStages.requests.length, 1);
+    assert.deepEqual(withStages.requests[0].body.stages, [{ name: "debate" }]);
+    assert.deepEqual(withStages.toasts, [{ message: "Template saved.", kind: undefined }]);
+
+    const none = await plainPageSave("   ");
+    assert.equal(none.requests.length, 1);
+    assert.equal(none.requests[0].body.stages, null);
+  });
+
+  it("the built page uses the same check before it asks for a name", async () => {
+    const { readStagesField } = await import("../client/lib/utils.js");
+    assert.deepEqual(readStagesField(""), { stages: null });
+    assert.deepEqual(readStagesField(' [{"name":"debate"}] '), { stages: [{ name: "debate" }] });
+    for (const broken of ["[broken", '{"a":1}', "7"]) {
+      const result = readStagesField(broken);
+      assert.equal(result.stages, undefined);
+      assert.match(result.error, /^Not saved: the stages field is not a valid JSON list/);
+    }
+    // The same words on both pages.
+    assert.ok(read("public/app.js").includes(readStagesField("[broken").error));
+
+    const section = read("client/components/TemplateSection.svelte");
+    const check = section.indexOf("readStagesField(stagesRaw)");
+    assert.ok(check > 0, "TemplateSection does not check the stages field");
+    assert.ok(check < section.indexOf('prompt("Template name:")'));
+    assert.doesNotMatch(section, /JSON\.parse\(stagesRaw\)/);
+  });
+});
+
+describe("Saved notes on the built page after a reload", () => {
+  it("loads a run's saved notes once and shows each on its own message", async () => {
+    const { loadAnnotations, forgetAnnotations, annotationsFor, mergeAnnotations } = await import("../client/lib/annotations.js");
+    const notes = [
+      { id: "ann-1", round: 1, agentId: "skeptical-reviewer", text: "first" },
+      { id: "ann-2", round: 2, agentId: "skeptical-reviewer", text: "second" },
+      { id: "ann-3", round: 1, agentId: "research-synthesizer", text: "third" }
+    ];
+    const asked = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      asked.push(url);
+      if (url.includes("run-broken")) return { ok: false, json: async () => ({ error: "Not found." }) };
+      return { ok: true, json: async () => ({ annotations: notes }) };
+    };
+    try {
+      // Every message card of a run asks; one request serves them all.
+      const [a, b] = await Promise.all([loadAnnotations("run-1"), loadAnnotations("run-1")]);
+      assert.deepEqual(asked, ["/api/runs/run-1/annotations"]);
+      assert.equal(a, b);
+      assert.deepEqual(annotationsFor(a, 1, "skeptical-reviewer").map((n) => n.id), ["ann-1"]);
+      assert.deepEqual(annotationsFor(a, 3, "skeptical-reviewer"), []);
+
+      // After a note is added or deleted the list is fetched again.
+      forgetAnnotations("run-1");
+      await loadAnnotations("run-1");
+      assert.equal(asked.length, 2);
+
+      // A failed load shows no notes and is not kept.
+      assert.deepEqual(await loadAnnotations("run-broken"), []);
+      assert.deepEqual(await loadAnnotations("run-broken"), []);
+      assert.equal(asked.filter((u) => u.includes("run-broken")).length, 2);
+      assert.deepEqual(await loadAnnotations(null), []);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+
+    // A note added on the page while the saved ones were loading is kept, once.
+    const shown = [{ id: "ann-9", text: "new" }, { id: "ann-1", text: "first" }];
+    assert.deepEqual(mergeAnnotations([notes[0]], shown).map((n) => n.id), ["ann-1", "ann-9"]);
+
+    const card = read("client/components/MessageCard.svelte");
+    assert.match(card, /onMount\(async \(\) => \{\s*const saved = annotationsFor\(await loadAnnotations\(runId\), round, message\.agentId\);/);
+    assert.equal((card.match(/forgetAnnotations\(runId\);/g) || []).length, 2);
   });
 });

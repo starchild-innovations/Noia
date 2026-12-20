@@ -1,18 +1,20 @@
 const OpenAI = require("openai");
 const { logger } = require("../utils/logger");
+const { RunCancelledError, throwIfCancelled } = require("./cancellation");
 
-const EMBEDDING_TIMEOUT_MS = 30000;
+// An embedding call normally answers in a second or two. Without a limit, one
+// that never answered held a discussion in "running" for good.
+const DEFAULT_TIMEOUT_MS = 30000;
 
 class EmbeddingService {
   constructor(openaiConfig) {
     this.config = openaiConfig;
     this.model = openaiConfig.embeddingModel || "text-embedding-3-small";
-    // Each embedding request is sent once (maxRetries 0), as for the chat calls:
-    // every caller carries on without the embedding when the call fails. The
-    // SDK's default wait is 10 minutes; an embedding normally answers in a second
-    // or two, so one that hangs is given up after 30 seconds.
+    this.timeoutMs = openaiConfig.timeoutMs > 0 ? openaiConfig.timeoutMs : DEFAULT_TIMEOUT_MS;
+    // maxRetries 0: each embedding request is sent once. Every caller already
+    // carries on without the embedding when the call fails.
     this.client = openaiConfig.apiKey
-      ? new OpenAI({ apiKey: openaiConfig.apiKey, maxRetries: 0, timeout: EMBEDDING_TIMEOUT_MS })
+      ? new OpenAI({ apiKey: openaiConfig.apiKey, maxRetries: 0, timeout: this.timeoutMs })
       : null;
   }
 
@@ -20,22 +22,31 @@ class EmbeddingService {
     return Boolean(this.client);
   }
 
-  async embed(text) {
+  // `signal` is a discussion's cancel signal: aborting it stops the request in
+  // flight, and the call then fails with RunCancelledError.
+  async request(input, signal) {
+    throwIfCancelled(signal);
+    try {
+      return await this.client.embeddings.create(
+        { model: this.model, input },
+        { timeout: this.timeoutMs, ...(signal ? { signal } : {}) }
+      );
+    } catch (error) {
+      if (signal && signal.aborted) throw new RunCancelledError();
+      throw error;
+    }
+  }
+
+  async embed(text, { signal } = {}) {
     if (!this.client) return null;
-    const response = await this.client.embeddings.create({
-      model: this.model,
-      input: text.slice(0, 8000)
-    });
+    const response = await this.request(text.slice(0, 8000), signal);
     return response.data[0].embedding;
   }
 
-  async embedBatch(texts) {
+  async embedBatch(texts, { signal } = {}) {
     if (!this.client || !texts.length) return [];
     const truncated = texts.map((t) => t.slice(0, 8000));
-    const response = await this.client.embeddings.create({
-      model: this.model,
-      input: truncated
-    });
+    const response = await this.request(truncated, signal);
     return response.data.map((d) => d.embedding);
   }
 

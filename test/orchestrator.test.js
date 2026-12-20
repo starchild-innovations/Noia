@@ -177,6 +177,11 @@ describe("DiscussionOrchestrator", () => {
     assert.equal(store.runs["test-run-001"].metadata.status, "failed");
     // The saved run keeps the reason; the page shows it under the run's status.
     assert.match(store.runs["test-run-001"].metadata.error, /No agent could reach the model in round 1/);
+    // It counts the repeat too: each agent's call was sent twice, not once.
+    assert.equal(
+      store.runs["test-run-001"].metadata.error,
+      "No agent could reach the model in round 1: OpenAI did not answer after 1 try: provider error (500); all of that was repeated 1 more time"
+    );
   });
 
   it("respects cancellation between rounds", async () => {

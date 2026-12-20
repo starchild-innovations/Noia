@@ -103,7 +103,7 @@ class MemoryPruner {
       return { pruned: false, reason: "memory was edited while it was being summarized", sectionCount: sections.length };
     }
 
-    await indexAgentMemory({ store: this.store, embeddingService: this.embeddingService, agentId });
+    await indexAgentMemory({ store: this.store, embeddingService: this.embeddingService, agentId, signal: options.signal || null });
 
     return {
       pruned: true,

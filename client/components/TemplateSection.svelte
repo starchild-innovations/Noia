@@ -3,6 +3,7 @@
   import { templates } from "../stores.js";
   import { api } from "../lib/api.js";
   import { addToast } from "../lib/toastManager.js";
+  import { readStagesField } from "../lib/utils.js";
 
   export let topic = "";
   export let rounds = 4;
@@ -18,12 +19,14 @@
   $: showDelete = selectedId !== "";
 
   async function onSave() {
+    // Checked before asking for a name: stages that cannot be read are not dropped quietly.
+    const { stages, error: stagesError } = readStagesField(stagesRaw);
+    if (stagesError) {
+      addToast(stagesError, "error");
+      return;
+    }
     const name = prompt("Template name:");
     if (!name || !name.trim()) return;
-    let stages = null;
-    if (stagesRaw.trim()) {
-      try { stages = JSON.parse(stagesRaw); } catch { /* ignore */ }
-    }
     try {
       await api.saveTemplate({
         name: name.trim(), topic, rounds, stages,

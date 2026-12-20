@@ -710,14 +710,27 @@ async function loadTemplates() {
   } catch { /* no templates */ }
 }
 
+// The stages field as a list (null when empty), or `error` when the text is not
+// a JSON list. A template is not saved with unreadable stages left out.
+function readStagesField(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return { stages: null };
+  try {
+    const stages = JSON.parse(text);
+    if (Array.isArray(stages)) return { stages };
+  } catch { /* reported below */ }
+  return { error: "Not saved: the stages field is not a valid JSON list. Fix it or clear it, then save again." };
+}
+
 async function onSaveTemplate() {
+  // Checked before asking for a name: stages that cannot be read are not dropped quietly.
+  const { stages, error: stagesError } = readStagesField(document.getElementById("stagesInput").value);
+  if (stagesError) {
+    showToast(stagesError, "error");
+    return;
+  }
   const name = prompt("Template name:");
   if (!name || !name.trim()) return;
-  const stagesRaw = (document.getElementById("stagesInput").value || "").trim();
-  let stages = null;
-  if (stagesRaw) {
-    try { stages = JSON.parse(stagesRaw); } catch { /* ignore */ }
-  }
   try {
     await fetchJson("/api/templates", {
       method: "POST",

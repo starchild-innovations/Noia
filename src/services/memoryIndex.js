@@ -8,8 +8,9 @@ const RECALL_COUNT = 5;
  * stored memory. Never throws: the memory itself is already saved, and an index
  * that does not match it is ignored by recallMemory, so a failure here only
  * means the whole memory goes into the prompts until the next successful index.
+ * `signal` is a discussion's cancel signal, when the index is built during a run.
  */
-async function indexAgentMemory({ store, embeddingService, agentId }) {
+async function indexAgentMemory({ store, embeddingService, agentId, signal = null }) {
   if (!embeddingService || !embeddingService.isAvailable()) {
     return { indexed: false, reason: "no embedding service" };
   }
@@ -25,7 +26,7 @@ async function indexAgentMemory({ store, embeddingService, agentId }) {
       return { indexed: true, chunks: 0 };
     }
 
-    const embeddings = await embeddingService.embedBatch(chunks);
+    const embeddings = await embeddingService.embedBatch(chunks, { signal });
     // Changed or deleted while the embeddings were on their way: whoever changed
     // it indexes the new text, and a deleted agent's folder must not come back.
     if ((await store.readAgentMemory(agentId)) !== memory) {

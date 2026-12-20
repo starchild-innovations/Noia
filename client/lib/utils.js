@@ -24,6 +24,18 @@ export function describeCutOffs(cutOffs) {
   return [...byReason].map(([reason, whats]) => `Cut off because ${reason}: ${whats.join("; ")}.`).join(" ");
 }
 
+// The stages field as a list (null when empty), or `error` when the text is not
+// a JSON list. A template is not saved with unreadable stages left out.
+export function readStagesField(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return { stages: null };
+  try {
+    const stages = JSON.parse(text);
+    if (Array.isArray(stages)) return { stages };
+  } catch { /* reported below */ }
+  return { error: "Not saved: the stages field is not a valid JSON list. Fix it or clear it, then save again." };
+}
+
 // Source addresses come from web searches: only plain web links become links.
 export function isWebUrl(value) {
   return typeof value === "string" && /^https?:\/\//i.test(value);

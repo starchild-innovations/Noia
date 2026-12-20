@@ -93,7 +93,7 @@ client/                            Svelte 5 frontend (20 components)
 - **Run management** - Branch from any round, compare runs side-by-side
 - **Evaluation** - Claim extraction, argument graph visualization, consensus metrics
 - **Export** - Markdown and HTML report export
-- **Cost tracking** - Token counting and cost estimates for every model call in a run (debate, summaries, title, memory updates and evaluation), for the OpenAI and Anthropic models it supports. An agent or coordinator with its own model setting is costed at that model's price; a model with no price on record is named in the cost line as not priced (for example "~$0.22 + gpt-5 tokens not priced") rather than counted at $0. Provider web-search fees and occasional automatic memory pruning are not included.
+- **Cost tracking** - Token counting and cost estimates for every model call in a run (debate, summaries, title, memory updates and evaluation), for the OpenAI and Anthropic models it supports. An evaluation re-run through `POST /api/runs/:runId/evaluate` is added to the run's tokens too. An agent or coordinator with its own model setting is costed at that model's price; a model with no price on record is named in the cost line as not priced (for example "~$0.22 + gpt-5 tokens not priced") rather than counted at $0. Provider web-search fees, OpenAI embedding calls (memory recall and document search) and occasional automatic memory pruning are not included.
 - **Usage dashboard** - Aggregated token/cost analytics by model, day, and run
 - **Medical safety** - Automatic keyword detection and disclaimer injection
 - **Templates** - Save, reuse, and share discussion configurations with other users

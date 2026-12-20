@@ -110,7 +110,7 @@ class DiscussionOrchestrator {
       // the whole memory. config.memory stays the full text; recall is never saved.
       if (this.embeddingService && this.embeddingService.isAvailable()) {
         try {
-          const topicEmbedding = await this.embeddingService.embed(topic);
+          const topicEmbedding = await this.embeddingService.embed(topic, { signal });
           if (topicEmbedding) {
             for (const [agentId, config] of Object.entries(agentConfigs)) {
               const index = await this.store.loadMemoryEmbeddings(agentId);
@@ -120,8 +120,10 @@ class DiscussionOrchestrator {
             }
           }
         } catch (embError) {
-          logger.warn("Vector memory retrieval failed, using full memory", { error: embError.message });
+          if (!isCancelled()) logger.warn("Vector memory retrieval failed, using full memory", { error: embError.message });
         }
+        // Cancelled while the embedding call was waiting: stop before anything else is fetched.
+        if (isCancelled()) return await endCancelled();
       }
 
       // RAG: fetch research context before discussion begins
@@ -143,7 +145,7 @@ class DiscussionOrchestrator {
       // Inject document context if documentIds provided
       if (this.documentService && settings.documentIds && settings.documentIds.length > 0) {
         try {
-          const docContext = await this.documentService.getDocumentContext(settings.documentIds, topic);
+          const docContext = await this.documentService.getDocumentContext(settings.documentIds, topic, undefined, { signal });
           if (docContext) {
             run._researchContext = (run._researchContext || "") + "\n\n" + docContext;
           }
@@ -515,7 +517,7 @@ class DiscussionOrchestrator {
       if (settings.autoMemory !== false) {
         try {
           if (emitter) emitter.emit("memory-update-start", { runId: run.id });
-          const outcome = await this.updateAgentMemories(run, agentConfigs, effectiveSettings, { llm, isCancelled });
+          const outcome = await this.updateAgentMemories(run, agentConfigs, effectiveSettings, { llm, isCancelled, signal });
           if (isCancelled()) return await endCancelled();
           // Says which memories changed and which did not, with a line for the page.
           if (emitter) emitter.emit("memory-update-complete", { runId: run.id, ...outcome });
@@ -529,7 +531,7 @@ class DiscussionOrchestrator {
                 const shouldPrune = await this.memoryPruner.shouldAutoPrune(agentId, threshold);
                 if (shouldPrune) {
                   logger.info("Auto-pruning agent memory", { agentId, threshold });
-                  await this.memoryPruner.pruneAgentMemory(agentId);
+                  await this.memoryPruner.pruneAgentMemory(agentId, { signal });
                 }
               } catch (pruneErr) {
                 logger.warn("Auto-prune failed", { agentId, error: pruneErr.message });
@@ -581,7 +583,7 @@ class DiscussionOrchestrator {
     }
   }
 
-  async updateAgentMemories(run, agentConfigs, settings, { llm = this.openaiService, isCancelled = () => false } = {}) {
+  async updateAgentMemories(run, agentConfigs, settings, { llm = this.openaiService, isCancelled = () => false, signal = null } = {}) {
     const agentIds = getScientistAgentIds();
 
     const updated = [];
@@ -628,7 +630,7 @@ class DiscussionOrchestrator {
         await this.store.updateAgentMemory(agentId, (current) =>
           `${current.trimEnd()}\n\n## Session: ${run.id}\n${newLines}\n`);
         updated.push({ agentId, agentName, ...(result.cutOff ? { cutOff: result.cutOff } : {}) });
-        await indexAgentMemory({ store: this.store, embeddingService: this.embeddingService, agentId });
+        await indexAgentMemory({ store: this.store, embeddingService: this.embeddingService, agentId, signal });
       } catch (error) {
         failed.push({ agentId, agentName, error: error.message });
       }
@@ -830,4 +832,4 @@ function isTransientError(error) {
   return false;
 }
 
-module.exports = { DiscussionOrchestrator, collectPeerMessages, isTransientError };
+module.exports = { DiscussionOrchestrator, collectPeerMessages, isTransientError, accumulateUsage };

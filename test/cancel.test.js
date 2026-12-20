@@ -202,4 +202,65 @@ describe("Cancelling a discussion", () => {
     assert.equal(store.memoryWrites.length, 3);
     assert.ok(llm.calls.includes("claims"));
   });
+
+  // An embedding stand-in whose calls wait until the run's signal stops them.
+  function hangingEmbeddings({ hangOn }) {
+    const calls = [];
+    const wait = (name, signal) => {
+      calls.push({ name, hasSignal: Boolean(signal) });
+      if (name !== hangOn) return Promise.resolve(name === "embed" ? null : []);
+      return new Promise((_, reject) => {
+        if (signal) signal.addEventListener("abort", () => reject(new RunCancelledError()), { once: true });
+      });
+    };
+    return {
+      calls,
+      model: "embed-test",
+      isAvailable: () => true,
+      embed: (text, { signal } = {}) => wait("embed", signal),
+      embedBatch: (texts, { signal } = {}) => wait("embedBatch", signal),
+      searchSimilar: () => []
+    };
+  }
+
+  it("while the topic's embedding call hangs: ends at once as cancelled, before any agent is called", async () => {
+    const store = new Store();
+    const controller = new AbortController();
+    const llm = mockLlm();
+    const embeddingService = hangingEmbeddings({ hangOn: "embed" });
+    const orchestrator = new DiscussionOrchestrator({ store, openaiService: llm, defaultModel: "m", embeddingService });
+    const emitter = new EventEmitter();
+    const events = listen(emitter);
+
+    const running = orchestrator.runDiscussion({ topic: "t", title: "T", rounds: 2, settings: {}, emitter, signal: controller.signal });
+    while (embeddingService.calls.length === 0) await tick(5);
+    controller.abort();
+    const run = await running;
+
+    assert.equal(run.metadata.status, "cancelled");
+    assert.deepEqual(embeddingService.calls, [{ name: "embed", hasSignal: true }]);
+    assert.deepEqual(llm.calls, [], "no model call after the cancel");
+    assert.deepEqual(events, ["run-cancelled"]);
+  });
+
+  it("while the memory index's embedding call hangs after the run: ends at once as cancelled", async () => {
+    const store = new Store();
+    store.readAgentMemory = async () => "# Memory\n\n## Session: earlier\nA section long enough to be indexed for recall.";
+    const controller = new AbortController();
+    const llm = mockLlm();
+    const embeddingService = hangingEmbeddings({ hangOn: "embedBatch" });
+    const orchestrator = new DiscussionOrchestrator({ store, openaiService: llm, defaultModel: "m", embeddingService });
+    const emitter = new EventEmitter();
+    const events = listen(emitter);
+
+    const running = orchestrator.runDiscussion({ topic: "t", title: "T", rounds: 2, settings: {}, emitter, signal: controller.signal });
+    while (!embeddingService.calls.some((c) => c.name === "embedBatch")) await tick(5);
+    controller.abort();
+    const run = await running;
+
+    assert.equal(run.metadata.status, "cancelled");
+    assert.ok(embeddingService.calls.every((c) => c.hasSignal), JSON.stringify(embeddingService.calls));
+    assert.ok(!llm.calls.includes("claims"), "no evaluation call after the cancel");
+    assert.ok(events.includes("run-cancelled") && !events.includes("run-complete"));
+  });
 });

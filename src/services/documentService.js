@@ -175,7 +175,8 @@ class DocumentService {
     await this.store.deleteDocument(docId);
   }
 
-  async getDocumentContext(docIds, query, maxChars = 8000) {
+  // `signal` is a discussion's cancel signal: it stops an embedding call in flight.
+  async getDocumentContext(docIds, query, maxChars = 8000, { signal = null } = {}) {
     if (!docIds || docIds.length === 0) return "";
 
     const sections = [];
@@ -188,7 +189,7 @@ class DocumentService {
         if (query && doc.chunks && doc.chunks.length > 0 && this.embeddingService) {
           // Vector search within document chunks
           try {
-            const queryEmbedding = await this.embeddingService.embed(query);
+            const queryEmbedding = await this.embeddingService.embed(query, { signal });
             const relevant = this.embeddingService.searchSimilar(queryEmbedding, doc.chunks, 5);
             text = relevant.map((r) => r.text).join("\n\n");
           } catch {

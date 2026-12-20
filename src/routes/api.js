@@ -5,7 +5,7 @@ const { createStore } = require("../storage/index");
 const { createLLMService, createLLMServiceForProvider } = require("../services/llmFactory");
 const { validateDiscussionRequest, textField } = require("../services/outputValidator");
 const { AppError } = require("../utils/errors");
-const { DiscussionOrchestrator } = require("../orchestrator/discussionOrchestrator");
+const { DiscussionOrchestrator, accumulateUsage } = require("../orchestrator/discussionOrchestrator");
 const { AGENTS, getAgent, addAgent, removeAgent, DEFAULT_AGENTS } = require("../agents/registry");
 const { asyncRoute } = require("../middleware/asyncRoute");
 const { startRun, cancelRun, resumeRun, getPausedState, getRunEmitter, getRunFinal, getActiveRunIds, getActiveRunUserId } = require("../orchestrator/runManager");
@@ -870,8 +870,11 @@ router.post("/runs/:runId/evaluate", async (req, res, next) => {
     const { extractClaims } = require("../services/claimExtractor");
     const { buildArgumentGraph, computeMetrics } = require("../services/graphBuilder");
     const override = run.settings || {};
-    const claims = await extractClaims(run, llmService, override);
-    const graph = await buildArgumentGraph(claims, llmService, override);
+    // These are model calls too: add them to the run's tokens, so its cost counts them.
+    if (!run.metadata.tokenUsage) run.metadata.tokenUsage = { input_tokens: 0, output_tokens: 0, total_tokens: 0 };
+    const countUsage = (usage) => accumulateUsage(run.metadata.tokenUsage, usage);
+    const claims = await extractClaims(run, llmService, override, countUsage);
+    const graph = await buildArgumentGraph(claims, llmService, override, countUsage);
     const metrics = computeMetrics(graph, run);
     run.metadata.argumentGraph = graph;
     run.metadata.evaluationMetrics = metrics;
