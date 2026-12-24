@@ -18,7 +18,7 @@ async function extractClaims(run, llmService, override = {}, onUsage = null, isC
           userPrompt: `Extract key claims from this agent response:\n\n${msg.content.slice(0, 3000)}`,
           override: { ...override, maxOutputTokens: 500 }
         });
-        if (onUsage) onUsage(result.usage);
+        if (onUsage) onUsage(result.usage, result.model);
 
         const parsed = parseJsonArray(result.text);
         for (const item of parsed) {

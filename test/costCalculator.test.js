@@ -1,6 +1,6 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { getModelPricing, calculateCost, calculateRunCost, splitUsageByModel, estimateRunCost, formatCost } = require("../src/services/costCalculator");
+const { PRICING, getModelPricing, calculateCost, calculateRunCost, splitUsageByModel, estimateRunCost, formatCost } = require("../src/services/costCalculator");
 
 describe("Haiku 5.5 prompts over 100K tokens", () => {
   it("are charged at $0.50 / $2.50; shorter ones at $0.10 / $0.50", () => {
@@ -37,7 +37,7 @@ describe("getModelPricing", () => {
     assert.deepStrictEqual(pricing, { input: 0.40, output: 1.60 });
   });
 
-  it("returns pricing for fuzzy prefix match", () => {
+  it("returns the listed model's pricing for a dated version", () => {
     const pricing = getModelPricing("gpt-4.1-mini-2025-04-14");
     assert.deepStrictEqual(pricing, { input: 0.40, output: 1.60 });
   });
@@ -321,5 +321,28 @@ describe("a run where some calls were on a model with no price on record", () =>
     for (const name of ["pricingIdFor", "clientUnpricedModels", "runCostLabel"]) {
       assert.equal(body(app, name), body(lib, name), name);
     }
+  });
+});
+
+describe("A model whose name only starts like a listed one", () => {
+  const others = ["o3-pro", "o3-deep-research", "gpt-5.4-pro", "gpt-4o-audio-preview", "claude-opus-5-9"];
+  const dated = [["o3-2025-04-16", "o3"], ["gpt-4.1-mini-2025-04-14", "gpt-4.1-mini"], ["claude-haiku-4-5-20251001", "claude-haiku-4-5"]];
+  const usage = { input_tokens: 1000000, output_tokens: 0, total_tokens: 1000000 };
+
+  it("has no price on the server; a dated version has the listed price", () => {
+    for (const model of others) assert.deepEqual(calculateRunCost(model, usage).unpricedModels, [model]);
+    for (const [model, listed] of dated) assert.equal(getModelPricing(model), PRICING[listed], model);
+  });
+
+  it("the same on both pages", async () => {
+    const page = await import("../client/lib/costs.js");
+    const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "../public/app.js"), "utf8").replace(/\r\n/g, "\n");
+    const from = app.indexOf("const PRICING = {");
+    const plain = new Function(`${app.slice(from, app.indexOf("function formatCost(", from))}\nreturn clientCalculateCost;`)();
+    for (const cost of [page.clientCalculateCost, plain]) {
+      for (const model of others) assert.equal(cost(model, usage), 0, model);
+      for (const [model, listed] of dated) assert.equal(cost(model, usage), PRICING[listed].input, model);
+    }
+    assert.deepEqual(page.clientUnpricedModels("o3-pro", usage), ["o3-pro"]);
   });
 });

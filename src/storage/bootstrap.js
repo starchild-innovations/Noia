@@ -75,6 +75,32 @@ const AGENT_SEEDS = {
   }
 };
 
+// SQLite keeps its agents in the database, not in data/agents. A new database gets
+// the built-in agents from those files (ensureBootstrap has just made sure they are
+// there), and the debate roster is the database's agents. An agent already in the
+// database is never changed.
+async function ensureAgentsInStore(store) {
+  const inStore = new Set(await store.listAgents());
+  for (const agentId of Object.keys(AGENT_SEEDS)) {
+    if (inStore.has(agentId)) continue;
+    const agentDir = path.join(config.dataDir, "agents", agentId);
+    const [identity, system, memory] = await Promise.all(["identity.md", "system.md", "memory.md"]
+      .map((fileName) => fs.readFile(path.join(agentDir, fileName), "utf8")));
+    await store.createAgent(agentId, { identity, system, memory });
+    const agentConfig = await readAgentConfig(agentDir);
+    if (agentConfig) await store.saveAgentConfig(agentId, agentConfig);
+  }
+  reloadFromDisk(await store.listAgents());
+}
+
+async function readAgentConfig(agentDir) {
+  try {
+    return JSON.parse(await fs.readFile(path.join(agentDir, "config.json"), "utf8"));
+  } catch (_error) {
+    return null; // no model setting of its own
+  }
+}
+
 async function ensureBootstrap() {
   const baseDirs = [
     config.dataDir,
@@ -102,6 +128,10 @@ async function ensureBootstrap() {
     await createIfMissing(path.join(agentDir, "system.md"), seed.system + "\n");
     await createIfMissing(path.join(agentDir, "memory.md"), seed.memory + "\n");
   }
+
+  // With SQLite the roster comes from the database (ensureAgentsInStore): an agent
+  // that is only on disk is not in it, and would fail every debate.
+  if (config.storageBackend === "sqlite") return;
 
   // Discover custom agents added to disk. A folder only counts as an agent when
   // it has an identity and a system prompt: a leftover or half-made folder would
@@ -137,5 +167,6 @@ async function createIfMissing(filePath, content) {
 }
 
 module.exports = {
-  ensureBootstrap
+  ensureBootstrap,
+  ensureAgentsInStore
 };

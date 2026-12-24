@@ -52,12 +52,11 @@ function pricingKey(model) {
   const key = model.toLowerCase();
   if (PRICING[key]) return key;
 
-  // Fuzzy prefix match: "gpt-4.1-mini-2025-04-14" → "gpt-4.1-mini"
-  const keys = Object.keys(PRICING).sort((a, b) => b.length - a.length);
-  for (const prefix of keys) {
-    if (key.startsWith(prefix)) return prefix;
-  }
-  return null;
+  // A dated version of a listed model has its price: "gpt-4.1-mini-2025-04-14" is
+  // "gpt-4.1-mini". Any other ending is another model (o3-pro is not o3) and is
+  // named as not priced rather than costed at the wrong price.
+  const undated = key.replace(/-(?:\d{4}-\d{2}-\d{2}|\d{8})$/, "");
+  return PRICING[undated] ? undated : null;
 }
 
 function getModelPricing(model) {

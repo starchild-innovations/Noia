@@ -92,11 +92,9 @@ function pricingIdFor(model) {
   if (!model) return null;
   const key = String(model).toLowerCase();
   if (PRICING[key]) return key;
-  const keys = Object.keys(PRICING).sort((a, b) => b.length - a.length);
-  for (const prefix of keys) {
-    if (key.startsWith(prefix)) return prefix;
-  }
-  return null;
+  // Only a dated version of a listed model has its price (client/lib/costs.js).
+  const undated = key.replace(/-(?:\d{4}-\d{2}-\d{2}|\d{8})$/, "");
+  return PRICING[undated] ? undated : null;
 }
 
 function clientCalculateCost(model, usage) {
@@ -570,6 +568,7 @@ function connectSSE(runId) {
     finishRun();
     showToast("Discussion completed.");
     loadHistory();
+    refreshAgentMemory();
   });
 
   source.addEventListener("run-cancelled", () => {
@@ -577,6 +576,7 @@ function connectSSE(runId) {
     finishRun();
     showToast("Discussion cancelled.");
     loadHistory();
+    refreshAgentMemory();
   });
 
   source.addEventListener("error", (e) => {
@@ -591,6 +591,7 @@ function connectSSE(runId) {
     }
     finishRun();
     loadHistory();
+    refreshAgentMemory();
   });
 }
 
@@ -680,7 +681,7 @@ async function updateCostEstimate() {
     return;
   }
   try {
-    const data = await fetchJson(`/api/cost/estimate?topicLength=${topic.length}&rounds=${rounds}&agentCount=3`);
+    const data = await fetchJson(`/api/cost/estimate?topicLength=${topic.length}&rounds=${rounds}`);
     if (data.estimate && data.estimate.estimatedCost > 0) {
       els.estimatedCost.textContent = formatCost(data.estimate.estimatedCost);
       els.costEstimate.classList.remove("hidden");
@@ -801,11 +802,19 @@ async function onBranchFromRound(runId, round) {
       method: "POST",
       body: JSON.stringify({ round })
     });
+    // As starting a discussion does: the view, Cancel and a reload follow the
+    // new run, not the one it was branched from.
     const newRunId = response.runId;
+    rememberMyRun(newRunId);
     state.activeRunId = newRunId;
-    setRunningUI(newRunId);
-    connectSSE(newRunId);
+    state.currentRun = null;
     setFormLocked(true);
+    setRunningUI(newRunId);
+    try {
+      const saved = await fetchJson(`/api/runs/${encodeURIComponent(newRunId)}`);
+      if (saved.run && state.activeRunId === newRunId) showSavedPartOfRun(saved.run);
+    } catch { /* the rounds still to come are shown as they arrive */ }
+    connectSSE(newRunId);
     showToast(`Branched from round ${round}. New run started.`);
     loadHistory();
   } catch (error) {
@@ -1115,15 +1124,36 @@ async function loadAgents() {
   }
 
   if (state.agents.length) {
-    els.memoryEditor.value = state.agents[0].memory || "";
+    openAgentMemory(state.agents[0]);
     loadAgentInsights(state.agents[0].id);
+  }
+}
+
+// The memory box remembers the text and version it was loaded with
+// (client/lib/agentMemory.js), so a save cannot wipe out what a run has added.
+function openAgentMemory(agent) {
+  els.memoryEditor.value = agent ? agent.memory || "" : "";
+  state.memoryLoadedText = els.memoryEditor.value;
+  state.memoryVersion = agent ? agent.memoryVersion || "" : "";
+}
+
+// A run adds to the agents' memory: show it, unless the box has unsaved edits.
+async function refreshAgentMemory() {
+  try {
+    state.agents = (await fetchJson("/api/agents")).agents || [];
+  } catch {
+    return; // saving still checks the version
+  }
+  const agent = state.agents.find((item) => item.id === els.agentSelect.value);
+  if (agent && agent.memoryVersion !== state.memoryVersion && els.memoryEditor.value === state.memoryLoadedText) {
+    openAgentMemory(agent);
   }
 }
 
 async function onAgentChange() {
   const agentId = els.agentSelect.value;
   const agent = state.agents.find((item) => item.id === agentId);
-  els.memoryEditor.value = agent ? agent.memory || "" : "";
+  openAgentMemory(agent);
   try {
     const data = await fetchJson(`/api/agents/${encodeURIComponent(agentId)}/config`);
     els.agentModelInput.value = (data.agent && data.agent.config && data.agent.config.model) || "";
@@ -1198,17 +1228,27 @@ async function onSaveMemory() {
 
   setStatus("Saving Memory");
   try {
-    await fetchJson(`/api/agents/${encodeURIComponent(agentId)}/memory`, {
+    const memory = els.memoryEditor.value;
+    const saved = await fetchJson(`/api/agents/${encodeURIComponent(agentId)}/memory`, {
       method: "PUT",
-      body: JSON.stringify({ memory: els.memoryEditor.value })
+      body: JSON.stringify({ memory, version: state.memoryVersion })
     });
     const local = state.agents.find((agent) => agent.id === agentId);
     if (local) {
-      local.memory = els.memoryEditor.value;
+      local.memory = memory;
+      local.memoryVersion = saved.version;
+    }
+    if (els.agentSelect.value === agentId) {
+      state.memoryLoadedText = memory;
+      state.memoryVersion = saved.version;
     }
     showToast("Memory saved.");
   } catch (error) {
     showToast(error.message || "Memory update failed.", "error");
+    if (error.status === 409 && confirm("This agent's memory has changed since you opened it, so your edit was not saved.\n\nOK loads the current memory and drops your edit. Cancel keeps your text in the box, so you can copy it first.")) {
+      state.memoryLoadedText = els.memoryEditor.value; // the edit may be replaced
+      await refreshAgentMemory();
+    }
   } finally {
     setStatus("Idle");
   }
@@ -1322,7 +1362,9 @@ async function fetchJson(url, options = {}) {
   const payload = await response.json().catch(() => ({}));
 
   if (!response.ok) {
-    throw new Error(payload.error || "Request failed.");
+    const error = new Error(payload.error || "Request failed.");
+    error.status = response.status;
+    throw error;
   }
 
   return payload;

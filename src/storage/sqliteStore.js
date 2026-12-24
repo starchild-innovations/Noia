@@ -290,6 +290,21 @@ class SqliteStore {
     this.db.prepare("INSERT OR REPLACE INTO annotations (run_id, data) VALUES (?, ?)").run(runId, JSON.stringify(data));
   }
 
+  /**
+   * Changes a run's notes based on what is stored at this moment: `change` gets
+   * the current { runId, annotations } and returns the new one, or null to leave
+   * it alone. Returns true when something was written.
+   */
+  async updateAnnotations(runId, change) {
+    return this.db.transaction(() => {
+      const row = this.db.prepare("SELECT data FROM annotations WHERE run_id = ?").get(runId);
+      const next = change(row ? JSON.parse(row.data) : { runId, annotations: [] });
+      if (!next) return false;
+      this.db.prepare("INSERT OR REPLACE INTO annotations (run_id, data) VALUES (?, ?)").run(runId, JSON.stringify(next));
+      return true;
+    }).immediate();
+  }
+
   async deleteAnnotationsForRun(runId) {
     this.db.prepare("DELETE FROM annotations WHERE run_id = ?").run(runId);
   }
@@ -317,6 +332,7 @@ class SqliteStore {
       userId: source.userId || undefined
     });
     newRun.roundMessages = (source.roundMessages || []).filter((r) => r.round <= afterRound);
+    if (source.stages) newRun.stages = source.stages;
     newRun.branchedFrom = { runId: sourceRunId, round: afterRound };
     newRun._researchContext = source._researchContext || "";
     // Background sources have no round; cited pages belong to the round that cited them.

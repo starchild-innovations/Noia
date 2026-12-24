@@ -69,12 +69,12 @@ describe("Reattaching after a reload (built page)", () => {
   it("App.svelte uses those helpers and fills the view from the saved run", () => {
     const app = read("client/App.svelte");
     assert.match(app, /runToReattach\(active\.activeRunIds\)/);
-    assert.match(app, /api\.getRun\(runId\)/);
-    assert.match(app, /mergeFinishedRounds\(saved\.roundMessages, \$sseRounds\)/);
+    assert.match(app, /await showSavedPart\(runId\)/);
     assert.doesNotMatch(app, /activeRunIds\[0\]/);
     const form = read("client/components/DiscussionForm.svelte");
     assert.match(form, /rememberMyRun\(response\.runId\)/);
     const sse = read("client/lib/sse.js");
+    assert.match(sse, /mergeFinishedRounds\(saved\.roundMessages, live\)/);
     // Forgotten when the server says the run ended; kept when the stream only
     // dropped (a reload closes it, and the browser reports an error first).
     const handler = (name) => sse.slice(sse.indexOf(`addEventListener("${name}"`), sse.indexOf("source.addEventListener(", sse.indexOf(`addEventListener("${name}"`) + 10) >>> 0);
@@ -254,5 +254,60 @@ describe("Saved notes on the built page after a reload", () => {
     const card = read("client/components/MessageCard.svelte");
     assert.match(card, /onMount\(async \(\) => \{\s*const saved = annotationsFor\(await loadAnnotations\(runId\), round, message\.agentId\);/);
     assert.equal((card.match(/forgetAnnotations\(runId\);/g) || []).length, 2);
+  });
+});
+
+describe("The agent memory box", () => {
+  const before = { id: "a", memory: "old", memoryVersion: "v1" };
+  const after = { id: "a", memory: "old\nnew line", memoryVersion: "v2" };
+
+  it("shows what a run added when there are no unsaved edits", async () => {
+    const { openMemoryBox, refreshMemoryBox } = await import("../client/lib/agentMemory.js");
+    const box = openMemoryBox(before);
+    assert.deepEqual(refreshMemoryBox(box, after), { text: "old\nnew line", loadedText: "old\nnew line", version: "v2" });
+    // An edit stays, with the version it was made from, so the server refuses to save over the new lines.
+    const edited = { ...box, text: "old\nmy edit" };
+    assert.equal(refreshMemoryBox(edited, after), edited);
+    assert.equal(refreshMemoryBox(box, before), box);
+    assert.equal(refreshMemoryBox(box, undefined), box);
+  });
+
+  it("both pages send the version and fetch the memory again when a run ends", async () => {
+    assert.match(read("client/components/AgentPanel.svelte"), /api\.saveAgentMemory\(agentId, memory, box\.version\)/);
+    assert.equal((read("client/lib/sse.js").match(/^    refreshAgents\(\);/gm) || []).length, 3);
+    const app = read("public/app.js");
+    assert.match(pageFunction(app, "onSaveMemory"), /version: state\.memoryVersion/);
+    assert.equal((pageFunction(app, "connectSSE").match(/refreshAgentMemory\(\);/g) || []).length, 3);
+  });
+
+  it("the plain page keeps an unsaved edit and otherwise shows the new text", async () => {
+    const app = read("public/app.js");
+    const els = { memoryEditor: { value: "" }, agentSelect: { value: "a" } };
+    const state = {};
+    const page = new Function("els", "state", "fetchJson",
+      `${pageFunction(app, "openAgentMemory")}\n${pageFunction(app, "refreshAgentMemory")}\nreturn { openAgentMemory, refreshAgentMemory };`
+    )(els, state, async () => ({ agents: [after] }));
+    page.openAgentMemory(before);
+    els.memoryEditor.value = "my edit";
+    await page.refreshAgentMemory();
+    assert.equal(els.memoryEditor.value, "my edit");
+    assert.equal(state.memoryVersion, "v1");
+    page.openAgentMemory(before);
+    await page.refreshAgentMemory();
+    assert.equal(els.memoryEditor.value, after.memory);
+    assert.equal(state.memoryVersion, "v2");
+  });
+});
+
+describe("Branching on the page", () => {
+  it("the view, Cancel and a reload follow the new run", () => {
+    const card = read("client/components/RoundCard.svelte");
+    for (const line of ["rememberMyRun(response.runId);", "$currentRun = null;", "$activeRunId = response.runId;", "showSavedPart(response.runId);"]) {
+      assert.ok(card.includes(line), line);
+    }
+    const plain = pageFunction(read("public/app.js"), "onBranchFromRound");
+    for (const line of ["rememberMyRun(newRunId);", "state.currentRun = null;", "setFormLocked(true);", "showSavedPartOfRun(saved.run);"]) {
+      assert.ok(plain.includes(line), line);
+    }
   });
 });

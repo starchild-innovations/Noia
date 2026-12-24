@@ -1,12 +1,13 @@
 const express = require("express");
-const { randomUUID } = require("crypto");
+const { randomUUID, createHash } = require("crypto");
 const { config } = require("../config");
 const { createStore } = require("../storage/index");
+const { ensureAgentsInStore } = require("../storage/bootstrap");
 const { createLLMService, createLLMServiceForProvider } = require("../services/llmFactory");
 const { validateDiscussionRequest, textField } = require("../services/outputValidator");
 const { AppError } = require("../utils/errors");
-const { DiscussionOrchestrator, accumulateUsage } = require("../orchestrator/discussionOrchestrator");
-const { AGENTS, getAgent, addAgent, removeAgent, DEFAULT_AGENTS } = require("../agents/registry");
+const { DiscussionOrchestrator, accumulateUsage, countOtherModelUsage } = require("../orchestrator/discussionOrchestrator");
+const { AGENTS, getAgent, getScientistAgentIds, addAgent, removeAgent, DEFAULT_AGENTS } = require("../agents/registry");
 const { asyncRoute } = require("../middleware/asyncRoute");
 const { startRun, cancelRun, resumeRun, getPausedState, getRunEmitter, getRunFinal, getActiveRunIds, getActiveRunUserId } = require("../orchestrator/runManager");
 const { buildMarkdownExport, buildHtmlExport } = require("../services/exportBuilder");
@@ -198,7 +199,8 @@ router.get("/cost/estimate", (req, res) => {
   const model = req.query.model || DEFAULT_MODEL;
   const topicLength = parseInt(req.query.topicLength, 10) || 200;
   const rounds = parseInt(req.query.rounds, 10) || 4;
-  const agentCount = parseInt(req.query.agentCount, 10) || 3;
+  // Every agent but the coordinator takes part in a debate, custom ones too.
+  const agentCount = parseInt(req.query.agentCount, 10) || getScientistAgentIds().length;
   const estimate = estimateRunCost(model, topicLength, rounds, agentCount);
   res.json({ estimate });
 });
@@ -326,6 +328,8 @@ router.post("/discussions", async (req, res, next) => {
       settings,
       userId: req.user ? req.user.id : null
     });
+    // Kept on the run so that a branch of it goes on with the same stages.
+    if (valid.stages) run.stages = valid.stages;
 
     run.metadata = {
       status: "running",
@@ -514,6 +518,14 @@ async function assertAgentExists(agentId) {
   }
 }
 
+// Names one exact text of an agent's memory. An editor sends back the version it
+// loaded, so that a save does not wipe out lines a run has added since.
+function memoryVersion(memory) {
+  return createHash("sha256").update(memory || "").digest("hex").slice(0, 16);
+}
+
+const MEMORY_CHANGED = "Not saved: this agent's memory has changed since you opened it (a finished discussion adds to it). Load the current memory, then make your edit again.";
+
 router.get("/agents", async (_req, res, next) => {
   try {
     const ids = await store.listAgents();
@@ -526,7 +538,8 @@ router.get("/agents", async (_req, res, next) => {
         id,
         name: meta ? meta.name : id,
         purpose: meta ? meta.purpose : "",
-        memory
+        memory,
+        memoryVersion: memoryVersion(memory)
       });
     }
 
@@ -541,7 +554,7 @@ router.get("/agents/:agentId/memory", async (req, res, next) => {
   try {
     validatePathParam(req.params.agentId);
     const memory = await store.readAgentMemory(req.params.agentId);
-    res.json({ agentId: req.params.agentId, memory });
+    res.json({ agentId: req.params.agentId, memory, version: memoryVersion(memory) });
   } catch (error) {
     next(error);
   }
@@ -554,12 +567,26 @@ router.put("/agents/:agentId/memory", requireAdminIfAuth, async (req, res, next)
     // A missing or non-text memory would empty it: refuse, and leave it as it is.
     if (typeof req.body.memory !== "string") throw new AppError("Memory must be text.", 400);
     const memory = req.body.memory;
+    // `version` is optional: a caller that sends none replaces whatever is there.
+    const version = textField(req.body.version, "Version");
+    const assertUnchanged = (current) => {
+      if (version && memoryVersion(current) !== version) throw new AppError(MEMORY_CHANGED, 409);
+    };
+    assertUnchanged(await store.readAgentMemory(req.params.agentId));
     await snapshotService.createSnapshot(req.params.agentId, { label: "pre-edit" });
-    await store.writeAgentMemory(req.params.agentId, memory);
+    if (version) {
+      // Checked again as it is written: a run may have added lines just now.
+      await store.updateAgentMemory(req.params.agentId, (current) => {
+        assertUnchanged(current);
+        return memory;
+      });
+    } else {
+      await store.writeAgentMemory(req.params.agentId, memory);
+    }
     // The edit is saved. Index it for recall without making the user wait; until
     // that is done (or if it fails) runs use the whole memory.
     indexAgentMemory({ store, embeddingService, agentId: req.params.agentId });
-    res.json({ ok: true });
+    res.json({ ok: true, version: memoryVersion(memory) });
   } catch (error) {
     next(error);
   }
@@ -610,6 +637,7 @@ router.post("/agents/:agentId/prune-memory", requireAdminIfAuth, async (req, res
 router.get("/agents/:agentId/config", async (req, res, next) => {
   try {
     validatePathParam(req.params.agentId);
+    await assertAgentExists(req.params.agentId);
     const agent = await store.loadAgent(req.params.agentId);
     res.json({ agent });
   } catch (error) {
@@ -627,6 +655,11 @@ router.post("/agents", requireAdminIfAuth, async (req, res, next) => {
 
     const builtInIds = DEFAULT_AGENTS.map((a) => a.id);
     if (builtInIds.includes(agentId)) throw new AppError("Cannot overwrite built-in agents.", 400);
+    // Different names can give the same ID ("Stats Expert", "stats expert!").
+    // Creating over an agent would wipe its memory.
+    if (getAgent(agentId) || (await store.listAgents()).some((id) => id.toLowerCase() === agentId)) {
+      throw new AppError(`An agent with the ID "${agentId}" already exists. Choose another name, or delete that agent first.`, 409);
+    }
 
     await store.createAgent(agentId, {
       identity: req.body.identity || `# ${name}\n`,
@@ -765,6 +798,10 @@ router.post("/runs/:runId/branch", async (req, res, next) => {
       throw new AppError(`Round ${afterRound} does not exist in this run.`, 400);
     }
 
+    // Checked before anything is saved: a refused branch leaves no run behind.
+    const branchSettings = req.body.settings || sourceRun.settings || {};
+    await assertDocumentsUsable(branchSettings, req);
+
     const newRun = await store.cloneRunUpToRound(req.params.runId, afterRound);
     newRun.metadata = {
       status: "running",
@@ -774,13 +811,11 @@ router.post("/runs/:runId/branch", async (req, res, next) => {
     };
     await store.saveRun(newRun);
 
-    const branchSettings = req.body.settings || sourceRun.settings || {};
-    await assertDocumentsUsable(branchSettings, req);
-
     startRun(newRun.id, orchestrator, {
       topic: sourceRun.topic,
       title: newRun.title,
       rounds: sourceRun.rounds,
+      stages: newRun.stages || null,
       settings: branchSettings,
       existingRun: newRun,
       startRound: afterRound + 1,
@@ -813,7 +848,6 @@ router.post("/runs/:runId/annotations", async (req, res, next) => {
 
     const round = req.body.round;
     const agentId = req.body.agentId || null;
-    const data = await store.loadAnnotations(req.params.runId);
     const annotation = {
       id: `ann-${randomUUID().slice(0, 8)}`,
       round: round != null ? Number(round) : null,
@@ -821,8 +855,7 @@ router.post("/runs/:runId/annotations", async (req, res, next) => {
       text,
       timestamp: new Date().toISOString()
     };
-    data.annotations.push(annotation);
-    await store.saveAnnotations(req.params.runId, data);
+    await store.updateAnnotations(req.params.runId, (data) => ({ ...data, annotations: [...data.annotations, annotation] }));
     res.status(201).json({ annotation });
   } catch (error) {
     next(error);
@@ -833,13 +866,13 @@ router.delete("/runs/:runId/annotations/:annotationId", async (req, res, next) =
   try {
     validatePathParam(req.params.runId);
     assertRunOwner(await store.loadRun(req.params.runId), req);
-    const data = await store.loadAnnotations(req.params.runId);
-    const before = data.annotations.length;
-    data.annotations = data.annotations.filter((a) => a.id !== req.params.annotationId);
-    if (data.annotations.length === before) {
+    const removed = await store.updateAnnotations(req.params.runId, (data) => {
+      const annotations = data.annotations.filter((a) => a.id !== req.params.annotationId);
+      return annotations.length < data.annotations.length ? { ...data, annotations } : null;
+    });
+    if (!removed) {
       return res.status(404).json({ error: "Annotation not found." });
     }
-    await store.saveAnnotations(req.params.runId, data);
     res.json({ ok: true });
   } catch (error) {
     next(error);
@@ -872,7 +905,11 @@ router.post("/runs/:runId/evaluate", async (req, res, next) => {
     const override = run.settings || {};
     // These are model calls too: add them to the run's tokens, so its cost counts them.
     if (!run.metadata.tokenUsage) run.metadata.tokenUsage = { input_tokens: 0, output_tokens: 0, total_tokens: 0 };
-    const countUsage = (usage) => accumulateUsage(run.metadata.tokenUsage, usage);
+    // The server may use another model now than when the run was made.
+    const countUsage = (usage, model) => {
+      accumulateUsage(run.metadata.tokenUsage, usage);
+      countOtherModelUsage(run.metadata, model, usage);
+    };
     const claims = await extractClaims(run, llmService, override, countUsage);
     const graph = await buildArgumentGraph(claims, llmService, override, countUsage);
     const metrics = computeMetrics(graph, run);
@@ -1021,6 +1058,7 @@ router.use((req, res) => {
 
 async function initializeStore() {
   await store.migrateMetaFiles();
+  if (config.storageBackend === "sqlite") await ensureAgentsInStore(store);
   return store.recoverStaleRuns();
 }
 

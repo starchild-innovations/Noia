@@ -21,7 +21,7 @@
   async function updateCostEstimate() {
     if (!topic.trim()) { estimatedCost = ""; return; }
     try {
-      const data = await api.getCostEstimate({ topicLength: topic.length, rounds, agentCount: 3 });
+      const data = await api.getCostEstimate({ topicLength: topic.length, rounds });
       if (data.estimate && data.estimate.estimatedCost > 0) {
         estimatedCost = formatCost(data.estimate.estimatedCost);
       } else {

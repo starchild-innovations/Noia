@@ -143,20 +143,20 @@ Default is 4 rounds (configurable 2-8):
 | GET | `/api/runs/:runId` | Load run with cost |
 | DELETE | `/api/runs/:runId` | Delete run |
 | GET | `/api/runs/compare?a=X&b=Y` | Compare two runs |
-| POST | `/api/runs/:runId/branch` | Branch from round |
+| POST | `/api/runs/:runId/branch` | Branch from round. The branch keeps the run's custom stages (runs made before stages were saved with them continue with the default ones). |
 | GET | `/api/runs/:runId/export/md` | Export Markdown |
 | GET | `/api/runs/:runId/export/html` | Export HTML |
 | GET/POST/DELETE | `/api/runs/:runId/annotations` | Annotation CRUD |
 | POST | `/api/runs/:runId/evaluate` | Evaluate discussion |
 | GET | `/api/runs/:runId/evaluation` | The saved argument graph and consensus metrics |
 | GET | `/api/agents` | List agents |
-| GET/PUT | `/api/agents/:id/memory` | Agent memory |
+| GET/PUT | `/api/agents/:id/memory` | Agent memory. GET also returns a `version`; send it back with PUT and the save is refused (409) if the memory has changed since. Without it, PUT replaces whatever is there. |
 | POST/GET | `/api/agents/:id/snapshot(s)` | Memory snapshots. One is also saved before each memory edit, prune and restore; the newest 50 are kept. |
 | POST | `/api/agents/:id/restore/:snapshotId` | Put an agent back to a snapshot |
 | POST | `/api/agents/:id/prune-memory` | Prune old memory |
 | GET | `/api/agents/:id/insights` | Memory statistics (size, sections, topic keywords, last update, session count) |
 | POST | `/api/agents/:id/reindex-memory` | Rebuild the memory-recall index (needs an OpenAI key; admin with `REQUIRE_AUTH=true`) |
-| POST | `/api/agents` | Create custom agent |
+| POST | `/api/agents` | Create custom agent. A name that gives the ID of an existing agent answers 409. |
 | GET/PUT | `/api/agents/:id/config` | Agent files and model override |
 | DELETE | `/api/agents/:id` | Delete a custom agent with its memory, session logs and snapshots (the four built-in agents cannot be deleted) |
 | GET/POST/DELETE | `/api/templates` | Template CRUD (ownership-scoped) |
@@ -231,7 +231,7 @@ The Docker image uses multi-stage builds, runs as non-root, and includes a healt
 - **Path traversal protection** - All path parameters validated
 - **Input validation** - Request schema validation, file size limits (10MB)
 - **Error containment** - Stack traces stripped in production
-- **Write locking** - File store serializes concurrent writes per resource
+- **Safe writes** - The file store writes each file whole and then swaps it in, so a reader never gets half a file. Changes to a run, its notes, and an agent's memory and session logs are made one at a time
 
 To report a security problem, follow the [security policy](https://github.com/starchild-innovations/.github/blob/main/SECURITY.md) rather than opening a public issue.
 
@@ -247,13 +247,18 @@ To report a security problem, follow the [security policy](https://github.com/st
 
 ## Storage Backends
 
-**File (default):** JSON files in `data/` directory. Write-through locking prevents race conditions. Good for development and small deployments.
+**File (default):** JSON files in `data/` directory. Good for development and small deployments.
 
-**SQLite:** Set `STORAGE_BACKEND=sqlite`. Its driver (better-sqlite3, installed when it can be) supports Node.js up to 25. WAL mode enabled. Better for concurrent access and 1000+ runs. Migrate existing data:
+**SQLite:** Set `STORAGE_BACKEND=sqlite`. Its driver (better-sqlite3, installed when it can be) supports Node.js up to 25. WAL mode enabled. Better for concurrent access and 1000+ runs. A new database starts with the built-in agents from `data/agents`; from then on, agents live in the database.
+
+To bring existing data along, stop Noia and copy it into the database:
 
 ```bash
 node scripts/migrate-to-sqlite.js
+# Docker: docker compose run --rm noia node scripts/migrate-to-sqlite.js
 ```
+
+This copies runs and their notes, agents, templates, users and documents. It never changes the files, and leaves alone what the database already holds, so it is safe to run again; it names any file it could not copy. If you migrated with v0.1.21 or earlier, run it once more: that version left out run notes, failed on users before it reached documents, and made private templates visible to every user. This once, anything from the files that you have since deleted in Noia comes back.
 
 ## Testing
 

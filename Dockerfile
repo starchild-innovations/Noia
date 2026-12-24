@@ -21,6 +21,7 @@ RUN apt-get purge -y python3 make g++ && apt-get autoremove -y
 
 COPY --from=build /app/dist ./dist
 COPY src ./src
+COPY scripts/migrate-to-sqlite.js ./scripts/
 COPY server.js .
 COPY data/agents ./data/agents
 

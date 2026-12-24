@@ -2,12 +2,12 @@ import { get } from "svelte/store";
 import {
   activeRunId, currentRun, currentModel, liveTokens, liveModelUsage, liveTitle,
   sseRounds, sseFinalReport, sseIsPaused, ssePausedRound,
-  sseResearchSources, statusText, historyRuns
+  sseResearchSources, statusText, historyRuns, agents
 } from "../stores.js";
 import { api } from "./api.js";
 import { addUsage, usageTotals } from "./costs.js";
 import { addToast } from "./toastManager.js";
-import { forgetMyRun } from "./runSession.js";
+import { forgetMyRun, mergeFinishedRounds } from "./runSession.js";
 
 let eventSource = null;
 
@@ -244,6 +244,7 @@ export function connectSSE(runId) {
     if (cutOffCount > 0) addToast("The discussion ended, but not every reply is complete. See the note on the run.", "warning");
     else addToast("Discussion completed.");
     refreshHistory();
+    refreshAgents();
   });
 
   source.addEventListener("run-cancelled", () => {
@@ -251,6 +252,7 @@ export function connectSSE(runId) {
     finishRun();
     addToast("Discussion cancelled.");
     refreshHistory();
+    refreshAgents();
   });
 
   source.addEventListener("error", async (e) => {
@@ -265,12 +267,33 @@ export function connectSSE(runId) {
     }
     finishRun();
     refreshHistory();
+    refreshAgents();
     // Show the failed run, so its reason stays on the page after the notice has gone.
     try {
       const result = await api.getRun(runId);
       if (result && result.run && !get(activeRunId)) currentRun.set(result.run);
     } catch { /* the notice above is all we have */ }
   });
+}
+
+// The stream only carries what happens from now on. After a reload, or when a
+// branch starts, this shows what the run has already saved: its title, finished
+// rounds and tokens so far.
+export async function showSavedPart(runId) {
+  try {
+    const saved = (await api.getRun(runId)).run;
+    if (!saved || get(activeRunId) !== runId) return;
+    sseRounds.update((live) => mergeFinishedRounds(saved.roundMessages, live));
+    liveTitle.set(saved.title || saved.topic || "");
+    if (!get(currentModel)) currentModel.set(saved.metadata?.model || "");
+    // A reply that came in meanwhile brought newer totals: keep those.
+    if (!(get(liveTokens).total_tokens > 0) && saved.metadata?.tokenUsage) {
+      liveTokens.set(usageTotals(saved.metadata.tokenUsage));
+      liveModelUsage.set(saved.metadata.modelUsage || {});
+    }
+  } catch {
+    // The rounds still to come are shown as they arrive
+  }
 }
 
 export function closeSSE() {
@@ -301,6 +324,14 @@ function finishRun() {
   ssePausedRound.set(null);
   sseResearchSources.set([]);
   statusText.set("Idle");
+}
+
+// A run adds to the agents' memory: fetch it again for the memory box.
+async function refreshAgents() {
+  try {
+    const data = await api.getAgents();
+    agents.set(data.agents || []);
+  } catch { /* ignore */ }
 }
 
 async function refreshHistory() {

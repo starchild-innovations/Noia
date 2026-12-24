@@ -832,4 +832,4 @@ function isTransientError(error) {
   return false;
 }
 
-module.exports = { DiscussionOrchestrator, collectPeerMessages, isTransientError, accumulateUsage };
+module.exports = { DiscussionOrchestrator, collectPeerMessages, isTransientError, accumulateUsage, countOtherModelUsage };

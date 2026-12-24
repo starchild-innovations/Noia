@@ -2,10 +2,11 @@
   import { agents, selectedAgentId, statusText } from "../stores.js";
   import { api } from "../lib/api.js";
   import { addToast } from "../lib/toastManager.js";
+  import { openMemoryBox, refreshMemoryBox } from "../lib/agentMemory.js";
   import AgentInsights from "./AgentInsights.svelte";
   import CreateAgentForm from "./CreateAgentForm.svelte";
 
-  let memoryText = "";
+  let box = openMemoryBox(null);
   let modelOverride = "";
 
   $: selectedAgent = $agents.find((a) => a.id === $selectedAgentId);
@@ -15,7 +16,7 @@
 
   async function onAgentChange() {
     const agent = $agents.find((a) => a.id === $selectedAgentId);
-    memoryText = agent ? agent.memory || "" : "";
+    box = openMemoryBox(agent);
     try {
       const data = await api.getAgentConfig($selectedAgentId);
       modelOverride = (data.agent?.config?.model) || "";
@@ -27,17 +28,35 @@
   // Trigger on agent change
   $: if ($selectedAgentId) onAgentChange();
 
+  // The list was fetched again (a discussion ended): show what it added.
+  function onAgentsRefreshed(list) {
+    box = refreshMemoryBox(box, list.find((a) => a.id === $selectedAgentId));
+  }
+  $: onAgentsRefreshed($agents);
+
+  async function loadCurrentMemory() {
+    const data = await api.getAgents();
+    $agents = data.agents || [];
+    box = openMemoryBox($agents.find((a) => a.id === $selectedAgentId));
+  }
+
   async function saveMemory() {
     if (!$selectedAgentId) return;
+    const agentId = $selectedAgentId;
+    const memory = box.text;
     $statusText = "Saving Memory";
     try {
-      await api.saveAgentMemory($selectedAgentId, memoryText);
+      const saved = await api.saveAgentMemory(agentId, memory, box.version);
+      if ($selectedAgentId === agentId) box = { ...box, loadedText: memory, version: saved.version };
       agents.update((list) => list.map((a) =>
-        a.id === $selectedAgentId ? { ...a, memory: memoryText } : a
+        a.id === agentId ? { ...a, memory, memoryVersion: saved.version } : a
       ));
       addToast("Memory saved.");
     } catch (error) {
       addToast(error.message || "Memory update failed.", "error");
+      if (error.status === 409 && confirm("This agent's memory has changed since you opened it, so your edit was not saved.\n\nOK loads the current memory and drops your edit. Cancel keeps your text in the box, so you can copy it first.")) {
+        try { await loadCurrentMemory(); } catch { addToast("Could not load the current memory.", "error"); }
+      }
     } finally {
       $statusText = "Idle";
     }
@@ -61,7 +80,7 @@
     <option value={agent.id}>{agent.name}</option>
   {/each}
 </select>
-<textarea rows="12" bind:value={memoryText} aria-label="Agent memory"></textarea>
+<textarea rows="12" bind:value={box.text} aria-label="Agent memory"></textarea>
 <button class="btn-primary" on:click={saveMemory}>Save Memory</button>
 
 {#if $selectedAgentId}

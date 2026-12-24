@@ -5,7 +5,9 @@ export async function fetchJson(url, options = {}) {
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(payload.error || "Request failed.");
+    const error = new Error(payload.error || "Request failed.");
+    error.status = response.status;
+    throw error;
   }
   return payload;
 }
@@ -27,7 +29,7 @@ export const api = {
   // Agents
   getAgents: () => fetchJson("/api/agents"),
   getAgentConfig: (id) => fetchJson(`/api/agents/${encodeURIComponent(id)}/config`),
-  saveAgentMemory: (id, memory) => fetchJson(`/api/agents/${encodeURIComponent(id)}/memory`, { method: "PUT", body: JSON.stringify({ memory }) }),
+  saveAgentMemory: (id, memory, version) => fetchJson(`/api/agents/${encodeURIComponent(id)}/memory`, { method: "PUT", body: JSON.stringify({ memory, version }) }),
   saveAgentConfig: (id, model) => fetchJson(`/api/agents/${encodeURIComponent(id)}/config`, { method: "PUT", body: JSON.stringify({ model }) }),
   getAgentInsights: (id) => fetchJson(`/api/agents/${encodeURIComponent(id)}/insights`),
   createAgent: (body) => fetchJson("/api/agents", { method: "POST", body: JSON.stringify(body) }),

@@ -4,6 +4,22 @@ const { randomUUID, createHash } = require("crypto");
 const { config } = require("../config");
 const { AppError } = require("../utils/errors");
 
+// Windows refuses a read or a rename for a moment while another one is using the
+// same file (a virus scanner does this too). These pass, so they are tried again.
+const BUSY_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
+const BUSY_TRIES = 12;
+
+async function retryWhileBusy(action) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await action();
+    } catch (error) {
+      if (!BUSY_CODES.has(error.code) || attempt >= BUSY_TRIES) throw error;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(5 * attempt, 40)));
+    }
+  }
+}
+
 class FileStore {
   constructor(baseDir = config.dataDir) {
     this.baseDir = baseDir;
@@ -17,6 +33,7 @@ class FileStore {
     this._runIndexCache = null;
     this._runIndexDirty = true;
     this._locks = new Map();
+    this._replacing = new Map(); // file path -> the rename that is putting a new version in place
   }
 
   /** Serialize writes to the same file path to prevent race conditions. */
@@ -32,8 +49,11 @@ class FileStore {
   }
 
   async readText(filePath, fallback = "") {
+    // Windows does not replace a file that is being read, so a new read waits for
+    // the rename; otherwise steady polling could keep a save from ever landing.
+    while (this._replacing.has(filePath)) await this._replacing.get(filePath);
     try {
-      return await fs.readFile(filePath, "utf8");
+      return await retryWhileBusy(() => fs.readFile(filePath, "utf8"));
     } catch (error) {
       if (error.code === "ENOENT") {
         return fallback;
@@ -42,9 +62,28 @@ class FileStore {
     }
   }
 
+  /**
+   * Writes the whole text to a temporary file beside the real one, then renames
+   * it into place: a reader gets the old text or the new, never part of one, and
+   * a crash part-way leaves the old file as it was.
+   */
   async writeText(filePath, content) {
     await fs.mkdir(path.dirname(filePath), { recursive: true });
-    await fs.writeFile(filePath, content, "utf8");
+    const tmpPath = `${filePath}.${randomUUID().slice(0, 8)}.tmp`;
+    try {
+      await fs.writeFile(tmpPath, content, "utf8");
+      const rename = retryWhileBusy(() => fs.rename(tmpPath, filePath));
+      const settled = rename.then(() => {}, () => {});
+      this._replacing.set(filePath, settled);
+      try {
+        await rename;
+      } finally {
+        if (this._replacing.get(filePath) === settled) this._replacing.delete(filePath);
+      }
+    } catch (error) {
+      await fs.unlink(tmpPath).catch(() => {});
+      throw error;
+    }
   }
 
   async readJson(filePath, fallback = null) {
@@ -276,6 +315,20 @@ class FileStore {
     await this.writeJson(this.annotationsPath(runId), data);
   }
 
+  /**
+   * Changes a run's notes based on what is stored at this moment: `change` gets
+   * the current { runId, annotations } and returns the new one, or null to leave
+   * it alone. No other change can land in between. Returns true when written.
+   */
+  async updateAnnotations(runId, change) {
+    return this._withLock(`annotations:${runId}`, async () => {
+      const next = change(await this.loadAnnotations(runId));
+      if (!next) return false;
+      await this.saveAnnotations(runId, next);
+      return true;
+    });
+  }
+
   async deleteAnnotationsForRun(runId) {
     await fs.unlink(this.annotationsPath(runId)).catch(() => {});
   }
@@ -313,6 +366,7 @@ class FileStore {
       userId: source.userId || undefined
     });
     newRun.roundMessages = (source.roundMessages || []).filter((r) => r.round <= afterRound);
+    if (source.stages) newRun.stages = source.stages;
     newRun.branchedFrom = { runId: sourceRunId, round: afterRound };
     newRun._researchContext = source._researchContext || "";
     // Background sources have no round; cited pages belong to the round that cited them.

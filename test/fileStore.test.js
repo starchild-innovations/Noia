@@ -209,3 +209,55 @@ describe("FileStore.deleteAgent", () => {
     await fileStore.deleteAgent("never-existed");
   });
 });
+
+describe("FileStore writes", () => {
+  let dir;
+  let store;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), "noia-writes-"));
+    const { FileStore } = require("../src/storage/fileStore");
+    store = new FileStore(dir);
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it("a run read while it is being saved is always whole", async () => {
+    const run = { id: "run-busy", topic: "t", createdAt: "2026-01-01T00:00:00.000Z", metadata: { status: "running" }, text: "x".repeat(300000) };
+    await store.saveRun(run);
+    let saving = true;
+    const writer = (async () => {
+      for (let i = 0; i < 40; i += 1) await store.saveRun(run);
+      saving = false;
+    })();
+    const readers = Array.from({ length: 4 }, async () => {
+      let reads = 0;
+      while (saving) {
+        assert.equal((await store.loadRun("run-busy")).text.length, 300000);
+        reads += 1;
+      }
+      return reads;
+    });
+    await writer;
+    assert.ok((await Promise.all(readers)).every((reads) => reads > 0));
+    // No temporary file is left behind.
+    assert.deepEqual((await fs.readdir(path.join(dir, "runs"))).sort(), ["run-busy.json", "run-busy.meta.json"]);
+  });
+
+  it("a write that fails leaves the old file as it was, and no temporary file", async () => {
+    const file = path.join(dir, "note.txt");
+    await store.writeText(file, "old");
+    await assert.rejects(store.writeText(file, Symbol("not text")));
+    assert.equal(await store.readText(file), "old");
+    assert.deepEqual(await fs.readdir(dir), ["note.txt"]);
+  });
+
+  it("notes changed at the same moment are all kept", async () => {
+    await Promise.all(Array.from({ length: 10 }, (_, i) =>
+      store.updateAnnotations("run-1", (data) => ({ ...data, annotations: [...data.annotations, { id: `ann-${i}` }] }))));
+    assert.equal((await store.loadAnnotations("run-1")).annotations.length, 10);
+    assert.equal(await store.updateAnnotations("run-1", () => null), false);
+  });
+});

@@ -25,7 +25,7 @@ async function buildArgumentGraph(claims, llmService, override = {}, onUsage = n
       userPrompt: `Identify relationships between these claims:\n\n${claimList}`,
       override: { ...override, maxOutputTokens: 800 }
     });
-    if (onUsage) onUsage(result.usage);
+    if (onUsage) onUsage(result.usage, result.model);
 
     const parsed = parseEdges(result.text, limitedClaims);
     edges = parsed;

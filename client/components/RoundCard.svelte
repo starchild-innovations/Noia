@@ -1,7 +1,8 @@
 <script>
-  import { activeRunId, historyRuns } from "../stores.js";
+  import { activeRunId, currentRun, currentModel, historyRuns, liveTokens, liveModelUsage, liveTitle, statusText } from "../stores.js";
+  import { rememberMyRun } from "../lib/runSession.js";
   import { api } from "../lib/api.js";
-  import { connectSSE } from "../lib/sse.js";
+  import { connectSSE, showSavedPart } from "../lib/sse.js";
   import { addToast } from "../lib/toastManager.js";
   import MessageCard from "./MessageCard.svelte";
 
@@ -13,8 +14,18 @@
     if (!confirm(`Branch from round ${round.round}? This creates a new discussion continuing from that point.`)) return;
     try {
       const response = await api.branchRun(runId, round.round);
+      // As starting a discussion does: the view, Cancel and a reload follow the
+      // new run, not the one it was branched from.
+      rememberMyRun(response.runId);
+      $liveTokens = { input_tokens: 0, output_tokens: 0, total_tokens: 0 };
+      $liveModelUsage = {};
+      $liveTitle = "";
+      $currentModel = "";
       $activeRunId = response.runId;
+      $currentRun = null;
+      $statusText = "Running";
       connectSSE(response.runId);
+      showSavedPart(response.runId);
       addToast(`Branched from round ${round.round}. New run started.`);
       const data = await api.getRuns();
       $historyRuns = data.runs || [];
