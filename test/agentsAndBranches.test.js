@@ -25,10 +25,12 @@ async function call(method, urlPath, body) {
 }
 
 async function ended(runId) {
-  for (let i = 0; i < 250; i += 1) {
+  // Not too often: the API takes 120 requests a minute, and on a busy computer quick
+  // polling used them up, so a later request in this file was refused.
+  for (let i = 0; i < 100; i += 1) {
     const { run } = (await call("GET", `/api/runs/${runId}`)).body;
     if (run && run.metadata.status !== "running") return run;
-    await sleep(40);
+    await sleep(150);
   }
   throw new Error("the run did not end in time");
 }
