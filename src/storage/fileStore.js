@@ -531,8 +531,15 @@ class FileStore {
     return user;
   }
 
+  /** Resolves to false when there is no such user. */
   async deleteUser(userId) {
-    await fs.unlink(path.join(this.usersDir, `${userId}.json`)).catch(() => {});
+    try {
+      await fs.unlink(path.join(this.usersDir, `${userId}.json`));
+      return true;
+    } catch (error) {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    }
   }
 
   // ── Documents ──

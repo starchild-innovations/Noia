@@ -87,13 +87,13 @@ client/                            Svelte 5 frontend (20 components)
 - **Streaming output** - Real-time progress over Server-Sent Events (SSE)
 - **Dual LLM provider** - OpenAI + Anthropic with per-agent model overrides
 - **Web research** - background research from Tavily (when `TAVILY_API_KEY` is set) and optional agent web search through your provider. The pages they bring in are saved with the run and listed in its exports.
-- **Document ingestion** - PDF and text file upload, arXiv paper import (through the API; there is no screen for it yet). A run uses the documents listed in its `settings.documentIds`.
+- **Document ingestion** - PDF and text file upload, arXiv paper import (through the API; there is no screen for it yet). A run uses the documents listed in its `settings.documentIds`: the five passages of each that are most related to the topic, or, for one imported without an OpenAI key, its beginning (8,000 characters shared between a run's documents).
 - **Agent memory** - Each run adds a few lines to what an agent already remembers. With an OpenAI key, an agent is given the five passages most related to the topic; without one, or while an edit is still being indexed, it gets its whole memory. When a memory grows past 30 sections, the older ones are summarized, after a snapshot is saved.
 - **Interactive mode** - Pause between rounds for user guidance
 - **Run management** - Branch from any round, compare runs side-by-side
-- **Evaluation** - Claim extraction, argument graph visualization, consensus metrics
+- **Evaluation** - Claim extraction, argument graph visualization, consensus metrics. A score that could not be worked out reads "not measured", with the reason when a model call failed or was cut off.
 - **Export** - Markdown and HTML report export
-- **Cost tracking** - Token counting and cost estimates for every model call in a run (debate, summaries, title, memory updates and evaluation), for the OpenAI and Anthropic models it supports. An evaluation re-run through `POST /api/runs/:runId/evaluate` is added to the run's tokens too. An agent or coordinator with its own model setting is costed at that model's price; a model with no price on record is named in the cost line as not priced (for example "~$0.22 + gpt-5 tokens not priced") rather than counted at $0. Provider web-search fees, OpenAI embedding calls (memory recall and document search) and occasional automatic memory pruning are not included.
+- **Cost tracking** - Token counting and cost estimates for the model calls in a run that return text (debate, summaries, title, memory updates and evaluation), for the OpenAI and Anthropic models it supports. A call that fails or comes back with no text is not counted, though the provider may bill it. An evaluation re-run through `POST /api/runs/:runId/evaluate` is added to the run's tokens too. An agent or coordinator with its own model setting is costed at that model's price; a model with no price on record is named in the cost line as not priced (for example "~$0.22 + gpt-5 tokens not priced") rather than counted at $0. Provider web-search fees, OpenAI embedding calls (memory recall and document search) and occasional automatic memory pruning are not included. Prompt-cache prices and OpenAI's higher rate for prompts over 272,000 tokens are not applied. The estimate shown before a run does not count a model's thinking, which is billed as output.
 - **Usage dashboard** - Aggregated token/cost analytics by model, day, and run
 - **Medical safety** - Automatic keyword detection and disclaimer injection
 - **Templates** - Save, reuse, and share discussion configurations with other users
@@ -148,7 +148,7 @@ Default is 4 rounds (configurable 2-8):
 | GET | `/api/runs/:runId/export/html` | Export HTML |
 | GET/POST/DELETE | `/api/runs/:runId/annotations` | Annotation CRUD |
 | POST | `/api/runs/:runId/evaluate` | Evaluate discussion |
-| GET | `/api/runs/:runId/evaluation` | The saved argument graph and consensus metrics |
+| GET | `/api/runs/:runId/evaluation` | The saved argument graph and consensus metrics. A score that was not measured is `null`, and `notes` says what could not be read. |
 | GET | `/api/agents` | List agents |
 | GET/PUT | `/api/agents/:id/memory` | Agent memory. GET also returns a `version`; send it back with PUT and the save is refused (409) if the memory has changed since. Without it, PUT replaces whatever is there. |
 | POST/GET | `/api/agents/:id/snapshot(s)` | Memory snapshots. One is also saved before each memory edit, prune and restore; the newest 50 are kept. |
@@ -160,7 +160,7 @@ Default is 4 rounds (configurable 2-8):
 | GET/PUT | `/api/agents/:id/config` | Agent files and model override |
 | DELETE | `/api/agents/:id` | Delete a custom agent with its memory, session logs and snapshots (the four built-in agents cannot be deleted) |
 | GET/POST/DELETE | `/api/templates` | Template CRUD (ownership-scoped) |
-| PUT | `/api/templates/:id/share` | Toggle template sharing |
+| PUT | `/api/templates/:id/share` | Toggle template sharing. It matters only with `REQUIRE_AUTH=true`; without it, everyone who can open Noia sees every template. |
 | POST | `/api/documents/upload` | Upload document (10MB) |
 | POST | `/api/documents/arxiv` | Import arXiv paper (PDFs up to 50MB, downloaded within 30 seconds) |
 | GET | `/api/documents` | List documents (ownership-scoped) |
@@ -168,7 +168,7 @@ Default is 4 rounds (configurable 2-8):
 | GET | `/api/cost/estimate` | Cost estimation |
 | GET | `/api/usage` | Aggregated usage dashboard data |
 | POST | `/api/users` | Create a user and its API key (admin) |
-| DELETE | `/api/users/:userId` | Delete a user (admin) |
+| DELETE | `/api/users/:userId` | Delete a user and revoke its key (admin). An unknown ID answers 404. |
 | GET | `/api/users/me` | Current user info |
 
 ## Configuration
@@ -180,8 +180,10 @@ All configuration is via environment variables. See [.env.example](.env.example)
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `LLM_PROVIDER` | `openai` | `openai` or `anthropic` |
-| `OPENAI_API_KEY` | *(required unless `LLM_PROVIDER=anthropic`)* | OpenAI API key. Also used for memory-recall embeddings; without it, recall is off. |
-| `OPENAI_MAX_OUTPUT_TOKENS` | `1200` | Longest reply an agent may write with OpenAI, in tokens (the final report gets at least 4000). A reply that reaches it is marked as cut off on the page and in the exports; raise it if you see that. |
+| `OPENAI_API_KEY` | *(required unless `LLM_PROVIDER=anthropic`)* | OpenAI API key. Also used for embeddings (memory recall and document search) with either provider; without it, both are off. |
+| `OPENAI_MODEL` | `gpt-6-luna` | OpenAI model for the debate. OpenAI shuts down `gpt-4.1-mini`, the default before v0.1.23, on 14 January 2027: if your `.env` names it, change it. Noia warns at startup about a model that OpenAI is shutting down. |
+| `OPENAI_REASONING_EFFORT` | `medium` | How much a reasoning model thinks before it writes. `gpt-6-luna` takes `none`, `low`, `medium`, `high`, `xhigh` or `max`. A value the model refuses is left out, with a warning in the log. |
+| `OPENAI_MAX_OUTPUT_TOKENS` | `1200` | Longest reply an agent may write with OpenAI, in tokens (the final report gets at least 4000). A reply that reaches it is marked as cut off on the page and in the exports; raise it if you see that. `gpt-6` models get 25,000 more on every call for their thinking, unless the effort is `none`. |
 | `ANTHROPIC_API_KEY` | *(required if `LLM_PROVIDER=anthropic`)* | Anthropic API key |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Anthropic model for the debate |
 | `ANTHROPIC_MAX_OUTPUT_TOKENS` | `16000` | Token ceiling for every Anthropic call, including the model's thinking. Smaller per-call limits are raised to this. |
@@ -225,7 +227,7 @@ The Docker image uses multi-stage builds, runs as non-root, and includes a healt
 - **CORS** - Configurable origin whitelist
 - **Rate limiting** - 120 req/min API, 10 per minute for starting a discussion or a branch, SSE exempt
 - **Authentication** - Opt-in API key auth via `X-API-Key` header with SHA-256 hashed storage (for API clients; the web page cannot send a key)
-- **User isolation** - Runs, documents, and templates scoped to their owner; active discussions owner-checked; a run can only use documents its caller may read
+- **User isolation** - Runs, documents, and templates scoped to their owner; active discussions owner-checked; a run can only use documents its caller may read. **Anything made while `REQUIRE_AUTH` was off has no owner and stays open after you turn it on:** every user can see, use and delete those documents and templates, and can open or delete one of those runs by its ID
 - **Admin controls** - Agent memory/config writes, agent creation/deletion require admin when auth enabled
 - **Request tracing** - `X-Request-Id` on all requests and error responses
 - **Path traversal protection** - All path parameters validated
@@ -238,11 +240,11 @@ To report a security problem, follow the [security policy](https://github.com/st
 ## Data and AI services
 
 - Research questions, the agents' drafts and their memory are sent to your provider: OpenAI by default, or Anthropic with `LLM_PROVIDER=anthropic`.
-- With an OpenAI key, OpenAI also creates the embeddings for agent memory recall. Without one, that recall is off.
+- With an OpenAI key set, OpenAI also creates the embeddings for agent memory recall and document search, **even when Anthropic is your provider**. It is sent each discussion's topic, an agent's memory each time that memory changes, and the text of documents you import. Without an OpenAI key, none of this is sent and both are off.
 - If `TAVILY_API_KEY` is set, each discussion topic is sent to Tavily for background research before the debate starts.
 - **Enable agent web search** lets the agents use your provider's own web search (OpenAI or Anthropic). Their search queries go to that provider, which bills each search separately; those search fees are not in Noia's cost figures.
 - Importing an arXiv paper downloads its PDF from arxiv.org.
-- Documents you import through the API (PDF, text or arXiv) are sent to OpenAI to create embeddings when you have an OpenAI key, and when a discussion uses a document, its most relevant passages go to your provider with the prompts.
+- When a discussion uses a document you imported through the API (PDF, text or arXiv), part of its text goes to your provider with the prompts: the most relevant passages, or the beginning if you have no OpenAI key.
 - Runs, reports and documents are stored on your own machine or server.
 
 ## Storage Backends

@@ -13,6 +13,7 @@ const { logger } = require("./src/utils/logger");
 const { toAppError } = require("./src/utils/errors");
 const { shutdownAll } = require("./src/orchestrator/runManager");
 const { requestIdMiddleware } = require("./src/middleware/requestId");
+const { retiredModelWarning } = require("./src/services/retiredModels");
 
 // The stricter limit is for starting paid work: a new discussion, or a branch
 // of one. Cancelling, answering a pause, reading and streaming do not count.
@@ -140,6 +141,10 @@ async function start() {
     logger.error("OPENAI_API_KEY is not set. Add it to your .env file and restart.");
     process.exit(1);
   }
+
+  // A .env copied from an earlier version names a model that OpenAI is shutting down.
+  const modelWarning = provider === "anthropic" ? null : retiredModelWarning(config.openai.model);
+  if (modelWarning) logger.warn(modelWarning);
 
   await ensureBootstrap();
 

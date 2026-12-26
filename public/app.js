@@ -43,6 +43,9 @@ function renderMarkdown(text) {
 
 // --- Cost calculation (client-side, mirrors costCalculator.js) ---
 const PRICING = {
+  // GPT-6 Luna: prompts up to 272K tokens. OpenAI's higher rate for longer ones
+  // ($0.20 / $0.75) is not applied; the README says so.
+  "gpt-6-luna": { input: 0.10, output: 0.50 },
   "gpt-4.1": { input: 2.00, output: 8.00 },
   "gpt-4.1-mini": { input: 0.40, output: 1.60 },
   "gpt-4.1-nano": { input: 0.10, output: 0.40 },
@@ -540,7 +543,7 @@ function connectSSE(runId) {
       if (data.metrics) renderMetrics(data.metrics);
       if (data.graph) renderArgumentGraph(data.graph);
       els.evaluationPanel.classList.remove("hidden");
-      showToast("Discussion evaluation complete.");
+      showToast(evaluationDoneMessage(data.metrics));
     } catch { /* SSE error handling */ }
   });
 
@@ -1456,18 +1459,22 @@ function renderCompareColumn(run, cost) {
 
 function renderCompareMetrics(metrics) {
   const items = [
-    { label: "Consensus", value: metrics.consensusScore },
-    { label: "Evidence Density", value: metrics.evidenceDensity },
-    { label: "Diversity", value: metrics.claimDiversity },
-    { label: "Convergence", value: metrics.convergenceRate },
+    { label: "Consensus", value: measuredScore(metrics, "consensusScore") },
+    { label: "Evidence Density", value: measuredScore(metrics, "evidenceDensity") },
+    { label: "Diversity", value: measuredScore(metrics, "claimDiversity") },
+    { label: "Convergence", value: measuredScore(metrics, "convergenceRate") },
     { label: "Claims", value: metrics.totalClaims, raw: true },
     { label: "Edges", value: metrics.totalEdges, raw: true }
   ];
   return `<div class="compare-metrics">${items.map((m) => {
-    const display = m.raw ? m.value : `${Math.round(m.value * 100)}%`;
-    const bar = m.raw ? "" : `<div class="metric-bar"><div class="metric-bar-fill" style="width:${Math.round(m.value * 100)}%"></div></div>`;
+    const display = m.value == null ? "not measured" : m.raw ? m.value : `${Math.round(m.value * 100)}%`;
+    const bar = m.raw || m.value == null ? "" : `<div class="metric-bar"><div class="metric-bar-fill" style="width:${Math.round(m.value * 100)}%"></div></div>`;
     return `<div class="compare-metric"><span>${m.label}</span><strong>${display}</strong>${bar}</div>`;
-  }).join("")}</div>`;
+  }).join("")}</div>${metricNotes(metrics)}`;
+}
+
+function metricNotes(metrics) {
+  return (metrics.notes || []).map((note) => `<p class="metric-note">${escapeHtml(note)}</p>`).join("");
 }
 
 function escapeHtml(value) {
@@ -1480,22 +1487,42 @@ function escapeHtml(value) {
 }
 
 // --- Evaluation Rendering ---
+// The next two are the same as in client/lib/utils.js.
+// A score of a discussion's evaluation, or null when it was not measured. Runs
+// evaluated by v0.1.22 or earlier hold stand-in numbers instead (50% consensus and
+// 100% convergence when no link between claims was found, 0% when no claims were),
+// so the counts decide for them.
+function measuredScore(metrics, key) {
+  const value = metrics[key];
+  if (typeof value !== "number" || !Number.isFinite(value) || !metrics.totalClaims) return null;
+  const fromLinks = key === "consensusScore" || key === "convergenceRate";
+  return fromLinks && !metrics.totalEdges ? null : value;
+}
+
+// The line shown when an evaluation ends.
+function evaluationDoneMessage(metrics) {
+  return metrics && metrics.notes && metrics.notes.length > 0
+    ? "Discussion evaluation finished, but part of it could not be measured."
+    : "Discussion evaluation complete.";
+}
+
 function renderMetrics(metrics) {
   const items = [
-    { label: "Consensus", value: metrics.consensusScore, pct: true },
-    { label: "Evidence Density", value: metrics.evidenceDensity, pct: true },
-    { label: "Claim Diversity", value: metrics.claimDiversity, pct: true },
-    { label: "Convergence", value: metrics.convergenceRate, pct: true },
+    { label: "Consensus", value: measuredScore(metrics, "consensusScore"), pct: true },
+    { label: "Evidence Density", value: measuredScore(metrics, "evidenceDensity"), pct: true },
+    { label: "Claim Diversity", value: measuredScore(metrics, "claimDiversity"), pct: true },
+    { label: "Convergence", value: measuredScore(metrics, "convergenceRate"), pct: true },
     { label: "Total Claims", value: metrics.totalClaims, pct: false },
     { label: "Total Edges", value: metrics.totalEdges, pct: false }
   ];
   els.metricsDisplay.innerHTML = items.map((m) => {
-    const display = m.pct ? `${Math.round(m.value * 100)}%` : String(m.value);
-    const bar = m.pct
+    const known = m.value != null;
+    const display = !known ? "not measured" : m.pct ? `${Math.round(m.value * 100)}%` : String(m.value);
+    const bar = m.pct && known
       ? `<div class="metric-bar"><div class="metric-bar-fill" style="width:${Math.round(m.value * 100)}%"></div></div>`
       : "";
-    return `<div class="metric-card"><div class="metric-label">${escapeHtml(m.label)}</div><div class="metric-value">${display}</div>${bar}</div>`;
-  }).join("");
+    return `<div class="metric-card"><div class="metric-label">${escapeHtml(m.label)}</div><div class="metric-value${known ? "" : " unmeasured"}">${display}</div>${bar}</div>`;
+  }).join("") + metricNotes(metrics);
 }
 
 function renderArgumentGraph(graph) {

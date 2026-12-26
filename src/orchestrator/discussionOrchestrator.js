@@ -531,7 +531,8 @@ class DiscussionOrchestrator {
                 const shouldPrune = await this.memoryPruner.shouldAutoPrune(agentId, threshold);
                 if (shouldPrune) {
                   logger.info("Auto-pruning agent memory", { agentId, threshold });
-                  await this.memoryPruner.pruneAgentMemory(agentId, { signal });
+                  const { maxSections, keepRecent } = this.fullConfig?.memoryPrune || {};
+                  await this.memoryPruner.pruneAgentMemory(agentId, { maxSections, keepRecent, signal });
                 }
               } catch (pruneErr) {
                 logger.warn("Auto-prune failed", { agentId, error: pruneErr.message });
@@ -549,11 +550,12 @@ class DiscussionOrchestrator {
         const { extractClaims } = require("../services/claimExtractor");
         const { buildArgumentGraph, computeMetrics } = require("../services/graphBuilder");
         const countUsage = (usage) => accumulateUsage(run.metadata.tokenUsage, usage);
-        const claims = await extractClaims(run, llm, effectiveSettings, countUsage, isCancelled);
+        const notes = [];
+        const claims = await extractClaims(run, llm, effectiveSettings, countUsage, isCancelled, notes);
         if (isCancelled()) return await endCancelled();
-        const graph = await buildArgumentGraph(claims, llm, effectiveSettings, countUsage);
+        const graph = await buildArgumentGraph(claims, llm, effectiveSettings, countUsage, notes);
         if (isCancelled()) return await endCancelled();
-        const metrics = computeMetrics(graph, run);
+        const metrics = { ...computeMetrics(graph, run), notes };
         run.metadata.argumentGraph = graph;
         run.metadata.evaluationMetrics = metrics;
         await this.store.saveRun(run);

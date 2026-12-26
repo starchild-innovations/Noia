@@ -475,8 +475,9 @@ class SqliteStore {
     return { id: row.id, name: row.name, apiKeyHash: row.api_key, createdAt: row.createdAt };
   }
 
+  /** Resolves to false when there is no such user. */
   async deleteUser(userId) {
-    this.db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+    return this.db.prepare("DELETE FROM users WHERE id = ?").run(userId).changes > 0;
   }
 
   // ── Documents ──

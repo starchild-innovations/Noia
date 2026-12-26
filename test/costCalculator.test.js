@@ -324,6 +324,34 @@ describe("a run where some calls were on a model with no price on record", () =>
   });
 });
 
+describe("The default OpenAI model", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const { retiredModelWarning } = require("../src/services/retiredModels");
+  const read = (rel) => fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
+
+  it("is the same in the code, .env.example and README, has a price and no shutdown date", () => {
+    const inExample = read(".env.example").match(/^OPENAI_MODEL=(\S+)/m)[1];
+    const inCode = read("src/config/index.js").match(/OPENAI_MODEL \|\| "([^"]+)"/)[1];
+    const inReadme = read("README.md").match(/\| `OPENAI_MODEL` \| `([^`]+)`/)[1];
+    assert.deepEqual([inExample, inCode, inReadme], ["gpt-6-luna", "gpt-6-luna", "gpt-6-luna"]);
+    assert.deepEqual(getModelPricing(inCode), { input: 0.10, output: 0.50 });
+    assert.equal(retiredModelWarning(inCode), null);
+  });
+
+  it("a model OpenAI shuts down gets one plain line at startup", () => {
+    const before = new Date("2026-12-26T12:00:00Z");
+    assert.equal(retiredModelWarning("gpt-4.1-mini", before),
+      "OpenAI shuts down gpt-4.1-mini on 14 January 2027; discussions will fail from then on. Set OPENAI_MODEL=gpt-6-luna (Noia's default) in .env and restart.");
+    assert.match(retiredModelWarning("gpt-4.1-mini-2025-04-14", new Date("2027-01-14T00:00:00Z")), /^OpenAI shut down gpt-4\.1-mini-2025-04-14 on 14 January 2027, so discussions will fail\./);
+    assert.match(retiredModelWarning(" GPT-5-mini ", before), /^OpenAI shut down gpt-5-mini on 11 December 2026/);
+    // The May 2024 version of gpt-4o went before the rest.
+    assert.match(retiredModelWarning("gpt-4o-2024-05-13", before), /shut down .* on 23 October 2026/);
+    for (const other of ["gpt-5.4", "o3-pro", "gpt-4o-audio-preview", "my-local-model", "", undefined]) assert.equal(retiredModelWarning(other, before), null);
+    assert.match(read("server.js"), /provider === "anthropic" \? null : retiredModelWarning\(config\.openai\.model\)/);
+  });
+});
+
 describe("A model whose name only starts like a listed one", () => {
   const others = ["o3-pro", "o3-deep-research", "gpt-5.4-pro", "gpt-4o-audio-preview", "claude-opus-5-9"];
   const dated = [["o3-2025-04-16", "o3"], ["gpt-4.1-mini-2025-04-14", "gpt-4.1-mini"], ["claude-haiku-4-5-20251001", "claude-haiku-4-5"]];

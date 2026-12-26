@@ -329,6 +329,12 @@ describe("SqliteStore", () => {
     await assert.rejects(() => store.loadUser("user-nope"), (err) => err.statusCode === 404);
   });
 
+  it("deleteUser says whether there was such a user", async () => {
+    const user = await store.createUser({ name: "Once" });
+    assert.equal(await store.deleteUser(user.id), true);
+    assert.equal(await store.deleteUser(user.id), false);
+  });
+
   it("deleteUser removes user", async () => {
     const user = await store.createUser({ name: "Del" });
     await store.deleteUser(user.id);

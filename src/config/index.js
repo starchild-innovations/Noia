@@ -20,9 +20,10 @@ const config = {
   llmProvider: (process.env.LLM_PROVIDER || "openai").trim().toLowerCase(),
   openai: {
     apiKey: process.env.OPENAI_API_KEY || "",
-    model: process.env.OPENAI_MODEL || "gpt-4.1-mini",
+    model: process.env.OPENAI_MODEL || "gpt-6-luna",
     maxOutputTokens: parseNumber(process.env.OPENAI_MAX_OUTPUT_TOKENS, 1200),
-    // Only sent to reasoning models (see reasoningFor in openaiService.js). Set it empty to turn it off.
+    // Only sent to reasoning models (see reasoningFor in openaiService.js). "none" turns
+    // thinking off; empty sends nothing, and the model uses its own default.
     reasoningEffort: process.env.OPENAI_REASONING_EFFORT === undefined
       ? "medium"
       : process.env.OPENAI_REASONING_EFFORT.trim(),

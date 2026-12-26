@@ -131,6 +131,32 @@ describe("DocumentService", () => {
     assert.ok(ctx.includes("neural networks"));
   });
 
+  it("a run gets the start of a document that has no embeddings to search by", async () => {
+    const { EmbeddingService } = require("../src/services/embeddingService");
+    const text = Array.from({ length: 12 }, (_, i) => `ZETA finding ${i + 1}. ${"More detail. ".repeat(40)}`).join("\n\n");
+    const upload = (service) => service.ingestUpload({ buffer: Buffer.from(text), mimetype: "text/plain", originalname: "paper.txt" });
+
+    // No OpenAI key: the service is there, but answers null.
+    const keyless = new DocumentService({ store, embeddingService: new EmbeddingService({ apiKey: "" }) });
+    const doc = await upload(keyless);
+    assert.ok(doc.chunksCount > 0);
+    const context = await keyless.getDocumentContext([doc.id], "coatings", 1000);
+    assert.ok(context.includes("ZETA finding 1."));
+    assert.ok(context.length < 1200);
+
+    // A key added later cannot search passages that were stored without one.
+    let asked = 0;
+    const keyed = { embed: async () => { asked += 1; return [1, 0]; }, searchSimilar: (_q, chunks) => chunks.slice(-1) };
+    const later = new DocumentService({ store, embeddingService: keyed });
+    assert.equal(await later.getDocumentContext([doc.id], "coatings", 1000), context);
+    assert.equal(asked, 0);
+
+    // With embeddings, the search decides.
+    const searched = await later.getDocumentContext([(await upload(later)).id], "coatings", 1000);
+    assert.ok(searched.includes("ZETA finding 12."));
+    assert.ok(!searched.includes("ZETA finding 1."));
+  });
+
   it("getDocumentContext handles missing documents gracefully", async () => {
     const ctx = await documentService.getDocumentContext(["doc-nonexistent"], "query");
     assert.equal(ctx, "");

@@ -1,8 +1,12 @@
 const { randomUUID } = require("crypto");
 const { logger } = require("../utils/logger");
 
-async function extractClaims(run, llmService, override = {}, onUsage = null, isCancelled = null) {
+// `notes` is a list the evaluation shows to the reader: a line is added when some
+// replies could not be read, so the figures do not pass for the whole discussion.
+async function extractClaims(run, llmService, override = {}, onUsage = null, isCancelled = null, notes = null) {
   const claims = [];
+  let read = 0;
+  const problems = [];
 
   for (const round of run.roundMessages || []) {
     if (round.stage === "final-synthesis") continue;
@@ -20,7 +24,9 @@ async function extractClaims(run, llmService, override = {}, onUsage = null, isC
         });
         if (onUsage) onUsage(result.usage, result.model);
 
-        const parsed = parseJsonArray(result.text);
+        const parsed = readJsonArray(result.text);
+        if (!parsed) throw new Error(result.cutOff || "the model's answer was not a list");
+        read += 1;
         for (const item of parsed) {
           claims.push({
             id: `claim-${randomUUID().slice(0, 8)}`,
@@ -33,28 +39,39 @@ async function extractClaims(run, llmService, override = {}, onUsage = null, isC
           });
         }
       } catch (err) {
+        problems.push(err.message);
         logger.warn("Claim extraction failed for message", { agentId: msg.agentId, round: round.round, error: err.message });
       }
     }
   }
 
+  if (notes && problems.length > 0) {
+    const reason = String(problems[0]).replace(/[.\s]+$/, "");
+    notes.push(`Claims could not be read from ${problems.length} of ${read + problems.length} replies: ${reason}.`);
+  }
   return claims;
 }
 
 function parseJsonArray(text) {
-  if (!text) return [];
+  return readJsonArray(text) || [];
+}
+
+// The list in a model's answer, or null when there is none to read (an answer
+// that was cut off, or that is not a list). An empty list is an answer.
+function readJsonArray(text) {
+  if (!text) return null;
   // Strip markdown code fences
   let cleaned = text.replace(/```json?\s*/g, "").replace(/```/g, "").trim();
   // Find the array
   const start = cleaned.indexOf("[");
   const end = cleaned.lastIndexOf("]");
-  if (start === -1 || end === -1) return [];
+  if (start === -1 || end === -1) return null;
   try {
     const arr = JSON.parse(cleaned.slice(start, end + 1));
-    return Array.isArray(arr) ? arr : [];
+    return Array.isArray(arr) ? arr : null;
   } catch {
-    return [];
+    return null;
   }
 }
 
-module.exports = { extractClaims, parseJsonArray };
+module.exports = { extractClaims, parseJsonArray, readJsonArray };

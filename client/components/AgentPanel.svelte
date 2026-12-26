@@ -88,7 +88,7 @@
 {/if}
 
 <label for="agentModelOverride">Model Override (blank = default)</label>
-<input id="agentModelOverride" type="text" bind:value={modelOverride} placeholder="e.g., gpt-4.1-mini" />
+<input id="agentModelOverride" type="text" bind:value={modelOverride} placeholder="e.g., gpt-6-luna" />
 <button class="btn-primary" on:click={saveConfig}>Save Model</button>
 
 <hr />

@@ -961,6 +961,19 @@ hr {
   color: var(--text);
 }
 
+.metric-card .metric-value.unmeasured {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.metric-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
 .metric-card .metric-bar {
   height: 4px;
   border-radius: 2px;

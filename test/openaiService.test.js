@@ -32,12 +32,13 @@ function serviceWith(config, seen) {
 }
 
 describe("OpenAI reasoning setting", () => {
-  it("is left out for models that do not reason, such as the default gpt-4.1-mini", () => {
+  it("is left out for models that do not reason, such as gpt-4.1-mini", () => {
     assert.equal(reasoningFor("gpt-4.1-mini", "medium"), undefined);
     assert.equal(reasoningFor("gpt-4o", "high"), undefined);
   });
 
-  it("is sent to the o-series and gpt-5 families", () => {
+  it("is sent to the o-series, gpt-5 and gpt-6 families", () => {
+    assert.deepEqual(reasoningFor("gpt-6-luna", "medium"), { effort: "medium" });
     assert.deepEqual(reasoningFor("gpt-5.4", "medium"), { effort: "medium" });
     assert.deepEqual(reasoningFor("o4-mini", "low"), { effort: "low" });
   });
@@ -66,6 +67,91 @@ describe("OpenAI reasoning setting", () => {
     const override = serviceWith({ model: "gpt-5.4" }, seenOverride);
     await override.generate({ systemPrompt: "s", userPrompt: "u", override: { model: "gpt-4.1-mini" } });
     assert.equal(seenOverride[0].reasoning, undefined);
+  });
+});
+
+describe("gpt-6 models", () => {
+  const ask = { systemPrompt: "s", userPrompt: "u" };
+  const both = async (service, args) => { await service.generate(args); await service.generateStream(args); };
+
+  it("get room to think on top of every cap, unless thinking is off", async () => {
+    const caps = async (config, override) => {
+      const seen = [];
+      await both(serviceWith({ model: "gpt-6-luna", maxOutputTokens: 1200, ...config }, seen), { ...ask, override });
+      for (const body of seen) assert.equal("temperature" in body, false);
+      return [...new Set(seen.map((b) => b.max_output_tokens))];
+    };
+    assert.deepEqual(await caps({}, { maxOutputTokens: 60 }), [25_060]);
+    assert.deepEqual(await caps({}), [26_200]);
+    assert.deepEqual(await caps({ reasoningEffort: "" }), [26_200]); // it thinks by default
+    assert.deepEqual(await caps({ reasoningEffort: "none" }, { maxOutputTokens: 60 }), [60]);
+    assert.deepEqual(await caps({ maxOutputTokens: 120_000 }), [128_000]); // the most it can write
+    // Other models are asked for exactly what they were before.
+    assert.deepEqual(await caps({ model: "gpt-5.4" }), [1200]);
+    assert.deepEqual(await caps({ model: "gpt-4.1-mini" }), [1200]);
+  });
+
+  it("are given the web search tool they list; other models keep the one they had", async () => {
+    const tools = [{ type: "web_search_preview" }];
+    const seen = [];
+    await both(serviceWith({ model: "gpt-6-luna" }, seen), { ...ask, tools });
+    await both(serviceWith({ model: "gpt-5.4" }, seen), { ...ask, tools });
+    assert.deepEqual(seen.map((b) => b.tools[0].type), ["web_search", "web_search", "web_search_preview", "web_search_preview"]);
+  });
+
+  it("an effort the model refuses is left out, instead of failing every call", async () => {
+    const http = require("node:http");
+    const seen = [];
+    const stub = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (c) => { raw += c; });
+      req.on("end", () => {
+        const body = JSON.parse(raw);
+        seen.push(body);
+        const effort = body.reasoning ? body.reasoning.effort : "medium";
+        if (!["none", "low", "medium", "high", "xhigh", "max"].includes(effort)) {
+          res.writeHead(400, { "content-type": "application/json" });
+          return res.end(JSON.stringify({ error: {
+            message: `Unsupported value: '${effort}' is not supported with the '${body.model}' model.`,
+            type: "invalid_request_error", param: "reasoning.effort", code: "unsupported_value"
+          } }));
+        }
+        if (body.input === "bad") {
+          res.writeHead(400, { "content-type": "application/json" });
+          return res.end(JSON.stringify({ error: { message: "Invalid input.", type: "invalid_request_error", param: "input" } }));
+        }
+        const response = { id: "r", object: "response", status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "ok", annotations: [] }] }], usage: null };
+        if (!body.stream) {
+          res.writeHead(200, { "content-type": "application/json" });
+          return res.end(JSON.stringify(response));
+        }
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        for (const d of [{ type: "response.output_text.delta", delta: "ok" }, { type: "response.completed", response }]) res.write(`event: ${d.type}\ndata: ${JSON.stringify(d)}\n\n`);
+        res.end();
+      });
+    });
+    await new Promise((resolve) => stub.listen(0, "127.0.0.1", resolve));
+    const saved = process.env.OPENAI_BASE_URL;
+    process.env.OPENAI_BASE_URL = `http://127.0.0.1:${stub.address().port}`;
+    try {
+      const service = (config) => new OpenAIService({ apiKey: "sk-test", model: "gpt-6-luna", maxOutputTokens: 100, reasoningEffort: "minimal", retries: 0, timeoutMs: 5000, ...config });
+      assert.equal((await service().generateStream(ask)).text, "ok");
+      assert.deepEqual(seen.map((b) => b.reasoning), [{ effort: "minimal" }, undefined]);
+      assert.equal(seen[1].max_output_tokens, 25_100);
+
+      // Known from now on: one request a call, also from a service made later.
+      assert.equal((await service().generate(ask)).text, "ok");
+      assert.equal(seen.length, 3);
+      assert.equal(seen[2].reasoning, undefined);
+
+      // A value it takes is still sent, and another refusal is not tried again.
+      await assert.rejects(service({ reasoningEffort: "low" }).generate({ ...ask, userPrompt: "bad" }), /rejected the request \(400\): .*Invalid input/);
+      assert.equal(seen.length, 4);
+      assert.deepEqual(seen[3].reasoning, { effort: "low" });
+    } finally {
+      if (saved === undefined) delete process.env.OPENAI_BASE_URL; else process.env.OPENAI_BASE_URL = saved;
+      await new Promise((resolve) => stub.close(resolve));
+    }
   });
 });
 

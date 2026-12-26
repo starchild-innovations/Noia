@@ -5,17 +5,51 @@ const { classifyProviderError, describeProviderFailure } = require("./providerEr
 const { openaiCutOff } = require("../utils/cutOff");
 const { RunCancelledError, throwIfCancelled, linkCancel, createIdleTimeout, sleepUnlessCancelled } = require("./cancellation");
 
-// OpenAI rejects the reasoning setting on models that do not reason
-// ("Unsupported parameter: 'reasoning.effort' is not supported with this model"),
-// which includes the default gpt-4.1-mini. Send it only to the o-series and gpt-5 families.
+// OpenAI rejects the reasoning setting on models that do not reason, such as
+// gpt-4.1-mini ("Unsupported parameter: 'reasoning.effort' is not supported with
+// this model"). Send it only to the o-series, gpt-5 and gpt-6 families, which
+// include the default gpt-6-luna.
 function supportsReasoningEffort(model) {
-  return /^(?:o\d|gpt-5)/i.test(String(model || "").trim());
+  return /^(?:o\d|gpt-5)/i.test(String(model || "").trim()) || isGpt6(model);
+}
+
+function isGpt6(model) {
+  return /^gpt-6(?!\d)/i.test(String(model || "").trim());
 }
 
 function reasoningFor(model, effort) {
   const value = String(effort || "").trim();
   return value && supportsReasoningEffort(model) ? { effort: value } : undefined;
 }
+
+// gpt-6 models think before they write, and the thinking counts toward
+// max_output_tokens: a 60-token cap for a title would be used up before the first
+// word. They get this much on top of the cap (OpenAI's advice is to reserve at
+// least 25,000 tokens), up to the most they can write in one reply. It is a
+// ceiling, not a target: only the tokens used are billed.
+const THINKING_ROOM = 25_000;
+const GPT6_MAX_OUTPUT = 128_000;
+
+function outputCap(model, maxOutputTokens, effort) {
+  if (!isGpt6(model) || /^none$/i.test(String(effort || "").trim())) return maxOutputTokens;
+  return Math.max(maxOutputTokens, Math.min(maxOutputTokens + THINKING_ROOM, GPT6_MAX_OUTPUT));
+}
+
+// gpt-6 models list "web_search" as their search tool, not the older preview.
+function toolsFor(model, tools) {
+  if (!tools || tools.length === 0) return {};
+  if (!isGpt6(model)) return { tools };
+  return { tools: tools.map((t) => (t.type === "web_search_preview" ? { ...t, type: "web_search" } : t)) };
+}
+
+// Each model takes its own list of efforts: gpt-6-luna, for one, refuses "minimal".
+function refusesEffort(error) {
+  if (!error || error.status !== 400) return false;
+  return /^reasoning/i.test(String(error.param || "")) || /reasoning[._ ]effort/i.test(String(error.message || ""));
+}
+
+// "model effort" pairs OpenAI has refused since Noia started.
+const refusedEfforts = new Set();
 
 // A response can fail after the request was accepted (a server error half-way, a
 // rate limit, a prompt it will not take). Throw its own reason, so it is retried
@@ -50,6 +84,37 @@ class OpenAIService {
     }
   }
 
+  // Sends one request. If the model refuses the reasoning effort that is set, the
+  // request goes again without it, so the model uses its own default, and the
+  // effort is left out of that model's later calls.
+  async send({ model, systemPrompt, userPrompt, maxOutputTokens, reasoningEffort, tools, stream }, options) {
+    const pair = `${model} ${reasoningEffort || ""}`.toLowerCase();
+    const create = (effort) => this.client.responses.create(
+      {
+        model,
+        instructions: systemPrompt,
+        input: userPrompt,
+        max_output_tokens: outputCap(model, maxOutputTokens, effort),
+        reasoning: reasoningFor(model, effort),
+        ...(stream ? { stream: true } : {}),
+        ...toolsFor(model, tools)
+      },
+      options
+    );
+
+    if (refusedEfforts.has(pair)) return create("");
+    try {
+      return await create(reasoningEffort);
+    } catch (error) {
+      if (!reasoningFor(model, reasoningEffort) || !refusesEffort(error)) throw error;
+      if (!refusedEfforts.has(pair)) {
+        refusedEfforts.add(pair);
+        logger.warn(`${model} does not take the reasoning effort "${reasoningEffort}", so it runs at its own default. Change OPENAI_REASONING_EFFORT to a value it takes.`, { message: error.message });
+      }
+      return create("");
+    }
+  }
+
   // `signal` is the run's cancel signal: aborting it stops the request in flight.
   async generate({ systemPrompt, userPrompt, override = {}, tools, signal }) {
     this.assertReady();
@@ -69,15 +134,8 @@ class OpenAIService {
       const timeout = createIdleTimeout(controller, this.config.timeoutMs);
 
       try {
-        const response = await this.client.responses.create(
-          {
-            model,
-            instructions: systemPrompt,
-            input: userPrompt,
-            max_output_tokens: maxOutputTokens,
-            reasoning: reasoningFor(model, reasoningEffort),
-            ...(tools && tools.length > 0 ? { tools } : {})
-          },
+        const response = await this.send(
+          { model, systemPrompt, userPrompt, maxOutputTokens, reasoningEffort, tools },
           { signal: controller.signal }
         );
 
@@ -147,16 +205,8 @@ class OpenAIService {
       let sentText = false;
 
       try {
-        const stream = await this.client.responses.create(
-          {
-            model,
-            instructions: systemPrompt,
-            input: userPrompt,
-            max_output_tokens: maxOutputTokens,
-            reasoning: reasoningFor(model, reasoningEffort),
-            stream: true,
-            ...(tools && tools.length > 0 ? { tools } : {})
-          },
+        const stream = await this.send(
+          { model, systemPrompt, userPrompt, maxOutputTokens, reasoningEffort, tools, stream: true },
           { signal: controller.signal }
         );
 

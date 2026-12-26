@@ -8,6 +8,7 @@ import { api } from "./api.js";
 import { addUsage, usageTotals } from "./costs.js";
 import { addToast } from "./toastManager.js";
 import { forgetMyRun, mergeFinishedRounds } from "./runSession.js";
+import { evaluationDoneMessage } from "./utils.js";
 
 let eventSource = null;
 
@@ -207,7 +208,7 @@ export function connectSSE(runId) {
         if (data.graph) metadata.argumentGraph = data.graph;
         return { ...r, metadata };
       });
-      addToast("Discussion evaluation complete.");
+      addToast(evaluationDoneMessage(data.metrics));
     } catch { /* ignore */ }
   });
 

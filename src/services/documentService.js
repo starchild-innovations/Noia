@@ -186,19 +186,19 @@ class DocumentService {
         if (!doc) continue;
 
         let text = "";
-        if (query && doc.chunks && doc.chunks.length > 0 && this.embeddingService) {
+        // Passages imported without an OpenAI key have no embedding to search by.
+        const searchable = (doc.chunks || []).filter((c) => Array.isArray(c.embedding) && c.embedding.length > 0);
+        if (query && searchable.length > 0 && this.embeddingService) {
           // Vector search within document chunks
           try {
             const queryEmbedding = await this.embeddingService.embed(query, { signal });
-            const relevant = this.embeddingService.searchSimilar(queryEmbedding, doc.chunks, 5);
+            const relevant = this.embeddingService.searchSimilar(queryEmbedding, searchable, 5);
             text = relevant.map((r) => r.text).join("\n\n");
-          } catch {
-            // Fall back to truncated text
-            text = (doc.extractedText || "").slice(0, Math.floor(maxChars / docIds.length));
-          }
-        } else {
-          text = (doc.extractedText || "").slice(0, Math.floor(maxChars / docIds.length));
+          } catch { /* the start of the text is used below */ }
         }
+        // No search (no OpenAI key, or the call failed): the start of the document,
+        // so a run never goes ahead without a document it was given.
+        if (!text) text = (doc.extractedText || "").slice(0, Math.floor(maxChars / docIds.length));
 
         if (text) {
           sections.push(`## Document: ${doc.title || doc.filename}\n\n${text}`);

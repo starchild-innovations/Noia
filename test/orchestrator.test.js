@@ -212,6 +212,21 @@ describe("DiscussionOrchestrator", () => {
     assert.equal(run.metadata.status, "cancelled");
   });
 
+  it("automatic pruning uses the MEMORY_* settings", async () => {
+    const seen = [];
+    const memoryPruner = {
+      shouldAutoPrune: async (_agentId, threshold) => { seen.push(threshold); return true; },
+      pruneAgentMemory: async (_agentId, { maxSections, keepRecent }) => { seen.push([maxSections, keepRecent]); return { pruned: true }; }
+    };
+    const orchestrator = new DiscussionOrchestrator({
+      store: new MockStore(), openaiService: new MockLLMService(), defaultModel: "test-model", memoryPruner,
+      fullConfig: { agentRetries: 0, memoryPrune: { maxSections: 10, keepRecent: 3, autoThreshold: 12 } }
+    });
+    await orchestrator.runDiscussion({ topic: "prune", title: "Prune", rounds: 2, settings: {} });
+    assert.ok(seen.length >= 2);
+    assert.deepEqual(seen.slice(0, 2), [12, [10, 3]]);
+  });
+
   it("accumulates token usage", async () => {
     const store = new MockStore();
     const llmService = new MockLLMService();

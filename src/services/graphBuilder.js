@@ -1,6 +1,9 @@
 const { logger } = require("../utils/logger");
+const { readJsonArray } = require("./claimExtractor");
 
-async function buildArgumentGraph(claims, llmService, override = {}, onUsage = null) {
+// The graph's `linksMeasured` is false when the links between claims could not be
+// worked out; `notes` then gets a line for the reader (see extractClaims).
+async function buildArgumentGraph(claims, llmService, override = {}, onUsage = null, notes = null) {
   if (!claims || claims.length === 0) {
     return { nodes: [], edges: [] };
   }
@@ -17,6 +20,7 @@ async function buildArgumentGraph(claims, llmService, override = {}, onUsage = n
   }));
 
   let edges = [];
+  let linksMeasured = true;
   try {
     const claimList = limitedClaims.map((c, i) => `${i + 1}. [${c.id}] (${c.sourceAgentId}, R${c.sourceRound}): ${c.text}`).join("\n");
 
@@ -27,42 +31,38 @@ async function buildArgumentGraph(claims, llmService, override = {}, onUsage = n
     });
     if (onUsage) onUsage(result.usage, result.model);
 
-    const parsed = parseEdges(result.text, limitedClaims);
-    edges = parsed;
+    const answer = readJsonArray(result.text);
+    if (!answer) throw new Error(result.cutOff || "the model's answer was not a list");
+    edges = usableEdges(answer, limitedClaims);
   } catch (err) {
+    linksMeasured = false;
+    if (notes) notes.push(`The links between claims could not be worked out: ${String(err.message).replace(/[.\s]+$/, "")}.`);
     logger.warn("Graph edge detection failed", { error: err.message });
   }
 
-  return { nodes, edges };
+  return { nodes, edges, linksMeasured };
 }
 
-function parseEdges(text, claims) {
-  if (!text) return [];
-  let cleaned = text.replace(/```json?\s*/g, "").replace(/```/g, "").trim();
-  const start = cleaned.indexOf("[");
-  const end = cleaned.lastIndexOf("]");
-  if (start === -1 || end === -1) return [];
-  try {
-    const arr = JSON.parse(cleaned.slice(start, end + 1));
-    if (!Array.isArray(arr)) return [];
-    const validIds = new Set(claims.map((c) => c.id));
-    return arr
-      .filter((e) => validIds.has(e.source) && validIds.has(e.target) && e.source !== e.target)
-      .filter((e) => ["supports", "contradicts", "extends"].includes(e.type))
-      .map((e) => ({ source: e.source, target: e.target, type: e.type }));
-  } catch {
-    return [];
-  }
+function usableEdges(list, claims) {
+  const validIds = new Set(claims.map((c) => c.id));
+  return list
+    .filter((e) => e && validIds.has(e.source) && validIds.has(e.target) && e.source !== e.target)
+    .filter((e) => ["supports", "contradicts", "extends"].includes(e.type))
+    .map((e) => ({ source: e.source, target: e.target, type: e.type }));
 }
 
+// A score is null when there was nothing to measure it from: no claims were
+// found, the links could not be worked out, or no link says who agrees with whom.
+// The pages show null as "not measured".
 function computeMetrics(graph, run) {
   const { nodes, edges } = graph;
+  const linksMeasured = graph.linksMeasured !== false;
   if (!nodes || nodes.length === 0) {
     return {
-      consensusScore: 0,
-      evidenceDensity: 0,
-      claimDiversity: 0,
-      convergenceRate: 0,
+      consensusScore: null,
+      evidenceDensity: null,
+      claimDiversity: null,
+      convergenceRate: null,
       totalClaims: 0,
       totalEdges: 0,
       claimsByAgent: {},
@@ -72,7 +72,7 @@ function computeMetrics(graph, run) {
 
   const supporting = edges.filter((e) => e.type === "supports").length;
   const contradicting = edges.filter((e) => e.type === "contradicts").length;
-  const consensusScore = supporting + contradicting > 0 ? supporting / (supporting + contradicting) : 0.5;
+  const consensusScore = supporting + contradicting > 0 ? supporting / (supporting + contradicting) : null;
 
   const evidenceClaims = nodes.filter((n) => n.type === "evidence").length;
   const evidenceDensity = nodes.length > 0 ? evidenceClaims / nodes.length : 0;
@@ -89,8 +89,8 @@ function computeMetrics(graph, run) {
 
   // Convergence rate: contradiction ratio in early vs late rounds
   const rounds = [...new Set(nodes.map((n) => n.round))].sort((a, b) => a - b);
-  let convergenceRate = 0.5;
-  if (rounds.length >= 2) {
+  let convergenceRate = null;
+  if (rounds.length >= 2 && edges.length > 0) {
     const midpoint = rounds[Math.floor(rounds.length / 2)];
     const earlyNodeIds = new Set(nodes.filter((n) => n.round <= midpoint).map((n) => n.id));
     const lateNodeIds = new Set(nodes.filter((n) => n.round > midpoint).map((n) => n.id));
@@ -111,13 +111,14 @@ function computeMetrics(graph, run) {
     claimsByRound[node.round] = (claimsByRound[node.round] || 0) + 1;
   }
 
+  const round2 = (n) => (n === null ? null : Math.round(n * 100) / 100);
   return {
-    consensusScore: Math.round(consensusScore * 100) / 100,
+    consensusScore: round2(consensusScore),
     evidenceDensity: Math.round(evidenceDensity * 100) / 100,
     claimDiversity: Math.round(claimDiversity * 100) / 100,
-    convergenceRate: Math.round(convergenceRate * 100) / 100,
+    convergenceRate: round2(convergenceRate),
     totalClaims: nodes.length,
-    totalEdges: edges.length,
+    totalEdges: linksMeasured ? edges.length : null,
     claimsByAgent,
     claimsByRound
   };

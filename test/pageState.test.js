@@ -210,6 +210,17 @@ describe("Saving a template with a stages field that cannot be read", () => {
   });
 });
 
+describe("What the Share button says", () => {
+  it("claims a change of who sees the template only when there is one", async () => {
+    const { shareMessage } = await import("../client/lib/utils.js");
+    assert.equal(shareMessage({ shared: true, openBecause: null }), "Template shared with all users.");
+    assert.equal(shareMessage({ shared: false, openBecause: null }), "Template unshared.");
+    assert.equal(shareMessage({ shared: false, openBecause: "login is off" }),
+      "Template no longer marked as shared. Everyone can see it either way, because login is off.");
+    assert.match(read("client/components/TemplateSection.svelte"), /addToast\(shareMessage\(await api\.shareTemplate\(selectedId, newShared\)\)\)/);
+  });
+});
+
 describe("Saved notes on the built page after a reload", () => {
   it("loads a run's saved notes once and shows each on its own message", async () => {
     const { loadAnnotations, forgetAnnotations, annotationsFor, mergeAnnotations } = await import("../client/lib/annotations.js");

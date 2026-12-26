@@ -36,6 +36,31 @@ export function readStagesField(raw) {
   return { error: "Not saved: the stages field is not a valid JSON list. Fix it or clear it, then save again." };
 }
 
+// A score of a discussion's evaluation, or null when it was not measured. Runs
+// evaluated by v0.1.22 or earlier hold stand-in numbers instead (50% consensus and
+// 100% convergence when no link between claims was found, 0% when no claims were),
+// so the counts decide for them.
+export function measuredScore(metrics, key) {
+  const value = metrics[key];
+  if (typeof value !== "number" || !Number.isFinite(value) || !metrics.totalClaims) return null;
+  const fromLinks = key === "consensusScore" || key === "convergenceRate";
+  return fromLinks && !metrics.totalEdges ? null : value;
+}
+
+// The line shown when an evaluation ends.
+export function evaluationDoneMessage(metrics) {
+  return metrics && metrics.notes && metrics.notes.length > 0
+    ? "Discussion evaluation finished, but part of it could not be measured."
+    : "Discussion evaluation complete.";
+}
+
+// What the Share button did. `openBecause` is set when the template is listed for
+// everyone whether it is shared or not, so that nobody takes it for hidden.
+export function shareMessage({ shared, openBecause }) {
+  if (openBecause) return `Template ${shared ? "marked as shared" : "no longer marked as shared"}. Everyone can see it either way, because ${openBecause}.`;
+  return shared ? "Template shared with all users." : "Template unshared.";
+}
+
 // Source addresses come from web searches: only plain web links become links.
 export function isWebUrl(value) {
   return typeof value === "string" && /^https?:\/\//i.test(value);

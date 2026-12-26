@@ -1,13 +1,15 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { computeMetrics } = require("../src/services/graphBuilder");
-const { parseJsonArray } = require("../src/services/claimExtractor");
+const fs = require("node:fs");
+const path = require("node:path");
+const { computeMetrics, buildArgumentGraph } = require("../src/services/graphBuilder");
+const { parseJsonArray, extractClaims } = require("../src/services/claimExtractor");
 
 describe("computeMetrics", () => {
-  it("returns zeros for empty graph", () => {
+  it("measures nothing for an empty graph", () => {
     const metrics = computeMetrics({ nodes: [], edges: [] }, {});
-    assert.strictEqual(metrics.consensusScore, 0);
-    assert.strictEqual(metrics.evidenceDensity, 0);
+    assert.strictEqual(metrics.consensusScore, null);
+    assert.strictEqual(metrics.evidenceDensity, null);
     assert.strictEqual(metrics.totalClaims, 0);
     assert.strictEqual(metrics.totalEdges, 0);
   });
@@ -73,12 +75,14 @@ describe("computeMetrics", () => {
     assert.strictEqual(metrics.convergenceRate, 1);
   });
 
-  it("returns 0.5 consensus when no supports or contradicts", () => {
+  it("does not make up a consensus or convergence when no link was found", () => {
     const nodes = [
       { id: "c1", type: "position", agentId: "a1", round: 1 }
     ];
     const metrics = computeMetrics({ nodes, edges: [] }, {});
-    assert.strictEqual(metrics.consensusScore, 0.5);
+    assert.strictEqual(metrics.consensusScore, null);
+    assert.strictEqual(metrics.convergenceRate, null);
+    assert.strictEqual(metrics.totalEdges, 0);
   });
 
   it("tracks claims by agent and round", () => {
@@ -116,5 +120,92 @@ describe("parseJsonArray", () => {
 
   it("returns empty for non-array JSON", () => {
     assert.deepStrictEqual(parseJsonArray('{"key": "value"}'), []);
+  });
+});
+
+describe("An evaluation whose model calls failed or were cut off", () => {
+  const claims = [1, 2].map((round) => ({ id: `claim-${round}`, text: "t", type: "evidence", confidence: "high", sourceAgentId: `a${round}`, sourceRound: round }));
+  const answering = (reply) => ({ generate: async () => { if (reply instanceof Error) throw reply; return { usage: null, ...reply }; } });
+  const run = {
+    roundMessages: [{ round: 1, stage: "initial-positions", messages: ["a1", "a2", "a3"].map((agentId) => ({ agentId, content: "A claim." })) }]
+  };
+
+  it("leaves the scores that need the links unmeasured, and says why", async () => {
+    const failures = [
+      [new Error("OpenAI rejected the request (400): no."), /could not be worked out: OpenAI rejected the request \(400\): no\.$/],
+      [{ text: '[{"source":"claim-1","target":', cutOff: "the reply reached its length limit" }, /: the reply reached its length limit\.$/],
+      [{ text: "I cannot do that." }, /: the model's answer was not a list\.$/]
+    ];
+    for (const [reply, reason] of failures) {
+      const notes = [];
+      const graph = await buildArgumentGraph(claims, answering(reply), {}, null, notes);
+      const metrics = computeMetrics(graph, run);
+      assert.equal(graph.linksMeasured, false);
+      assert.equal(metrics.consensusScore, null);
+      assert.equal(metrics.convergenceRate, null);
+      assert.equal(metrics.totalEdges, null);
+      assert.equal(metrics.evidenceDensity, 1, "what the claims show is still measured");
+      assert.equal(notes.length, 1);
+      assert.match(notes[0], reason);
+    }
+  });
+
+  it("an answer with no links is an answer: nothing failed", async () => {
+    const notes = [];
+    const graph = await buildArgumentGraph(claims, answering({ text: "[]" }), {}, null, notes);
+    assert.equal(graph.linksMeasured, true);
+    assert.equal(computeMetrics(graph, run).totalEdges, 0);
+    assert.deepEqual(notes, []);
+  });
+
+  it("says how many replies the claims could not be read from", async () => {
+    const good = '[{"text":"c","type":"position","confidence":"low"}]';
+    let n = 0;
+    const service = { generate: async () => { n += 1; return n === 2 ? { text: good.slice(0, 20), cutOff: "the reply reached its length limit" } : { text: n === 3 ? "[]" : good }; } };
+    const notes = [];
+    assert.equal((await extractClaims(run, service, {}, null, null, notes)).length, 1);
+    assert.deepEqual(notes, ["Claims could not be read from 1 of 3 replies: the reply reached its length limit."]);
+  });
+
+  it("both pages show 'not measured', also for runs evaluated by an earlier version", async () => {
+    const { measuredScore, evaluationDoneMessage } = await import("../client/lib/utils.js");
+    const app = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8").replace(/\r\n/g, "\n");
+    const from = app.indexOf("// --- Evaluation Rendering ---");
+    const compare = app.slice(app.indexOf("function renderCompareMetrics("), app.indexOf("function escapeHtml("));
+    const plain = new Function("els", `${compare}\nfunction escapeHtml(v) { return String(v).replaceAll("<", "&lt;"); }
+      ${app.slice(from, app.indexOf("function renderArgumentGraph("))}\nreturn { measuredScore, evaluationDoneMessage, renderMetrics, renderCompareMetrics };`);
+    const els = { metricsDisplay: {} };
+    const page = plain(els);
+
+    const failed = { consensusScore: null, evidenceDensity: 0.6, claimDiversity: 0.5, convergenceRate: null, totalClaims: 30, totalEdges: null, notes: ["The links <b> failed."] };
+    const earlier = { consensusScore: 0.5, evidenceDensity: 0.6, claimDiversity: 0.75, convergenceRate: 1, totalClaims: 30, totalEdges: 0 };
+    const earlierEmpty = { consensusScore: 0, evidenceDensity: 0, claimDiversity: 0, convergenceRate: 0, totalClaims: 0, totalEdges: 0 };
+    const fine = { consensusScore: 0, evidenceDensity: 0.6, claimDiversity: 0.5, convergenceRate: 0.25, totalClaims: 30, totalEdges: 4, notes: [] };
+    const keys = ["consensusScore", "evidenceDensity", "claimDiversity", "convergenceRate"];
+    for (const score of [measuredScore, page.measuredScore]) {
+      const all = (metrics) => keys.map((key) => score(metrics, key));
+      assert.deepEqual(all(failed), [null, 0.6, 0.5, null]);
+      assert.deepEqual(all(earlier), [null, 0.6, 0.75, null]);
+      assert.deepEqual(all(earlierEmpty), [null, null, null, null]);
+      assert.deepEqual(all(fine), [0, 0.6, 0.5, 0.25]);
+    }
+    for (const message of [evaluationDoneMessage, page.evaluationDoneMessage]) {
+      assert.match(message(failed), /part of it could not be measured/);
+      assert.equal(message(fine), "Discussion evaluation complete.");
+      assert.equal(message(undefined), "Discussion evaluation complete.");
+    }
+
+    const times = (html) => html.split("not measured").length - 1;
+    page.renderMetrics(failed);
+    assert.equal(times(els.metricsDisplay.innerHTML), 3);
+    assert.match(els.metricsDisplay.innerHTML, /<p class="metric-note">The links &lt;b> failed\.<\/p>$/);
+    page.renderMetrics(fine);
+    assert.equal(times(els.metricsDisplay.innerHTML), 0);
+    assert.match(els.metricsDisplay.innerHTML, />0%</);
+    assert.equal(times(page.renderCompareMetrics(earlier)), 2);
+    assert.doesNotMatch(page.renderCompareMetrics(earlier), /50%<|100%</);
+
+    const shown = fs.readFileSync(path.join(__dirname, "../client/components/MetricsDisplay.svelte"), "utf8");
+    for (const key of keys) assert.ok(shown.includes(`measuredScore(metrics, "${key}")`), key);
   });
 });

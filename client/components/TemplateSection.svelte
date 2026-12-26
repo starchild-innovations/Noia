@@ -3,7 +3,7 @@
   import { templates } from "../stores.js";
   import { api } from "../lib/api.js";
   import { addToast } from "../lib/toastManager.js";
-  import { readStagesField } from "../lib/utils.js";
+  import { readStagesField, shareMessage } from "../lib/utils.js";
 
   export let topic = "";
   export let rounds = 4;
@@ -63,8 +63,7 @@
     if (!selectedTmpl) return;
     const newShared = !selectedTmpl.shared;
     try {
-      await api.shareTemplate(selectedId, newShared);
-      addToast(newShared ? "Template shared with all users." : "Template unshared.");
+      addToast(shareMessage(await api.shareTemplate(selectedId, newShared)));
       await refreshTemplates();
     } catch (error) {
       addToast(error.message || "Failed to update sharing.", "error");

@@ -319,7 +319,7 @@ describe("Server", () => {
 
       const usage = await call("GET", "/api/usage");
       assert.equal(usage.body.byModel["gpt-5"].priced, false);
-      assert.equal(usage.body.byModel["gpt-4.1-mini"].priced, true);
+      assert.equal(usage.body.byModel[config.openai.model].priced, true);
       assert.deepEqual(usage.body.totals.unpricedModels, ["gpt-5"]);
       assert.deepEqual(usage.body.recentRuns.find((r) => r.id === run.id).unpricedModels, ["gpt-5"]);
     } finally {
@@ -364,6 +364,34 @@ describe("Server", () => {
       assert.equal((await call("GET", "/api/runs")).status, 401);
     });
 
+    it("deleting a user that does not exist is a 404, not a revoked key", async () => {
+      const typo = await call("DELETE", "/api/users/user-typo", undefined, admin);
+      assert.equal(typo.status, 404);
+      assert.equal(typo.body.error, "User not found. No key was revoked.");
+
+      const gone = (await call("POST", "/api/users", { name: "Gone" }, admin)).body.user;
+      const key = { "x-api-key": gone.apiKey };
+      assert.equal((await call("GET", "/api/runs", undefined, key)).status, 200);
+      assert.equal((await call("DELETE", `/api/users/${gone.id}`, undefined, admin)).status, 200);
+      assert.notEqual((await call("GET", "/api/runs", undefined, key)).status, 200);
+      assert.equal((await call("DELETE", `/api/users/${gone.id}`, undefined, admin)).status, 404);
+    });
+
+    it("what was made before login was turned on is open to every user, as the README says", async () => {
+      config.requireAuth = false;
+      const doc = (await call("POST", "/api/documents/upload", uploadForm("old.txt", "text/plain", Buffer.from("Made before login.")))).body;
+      const tmpl = (await call("POST", "/api/templates", { name: "Old", topic: "t", rounds: 2 })).body.template;
+      config.requireAuth = true;
+      const key = { "x-api-key": userB.apiKey };
+      assert.ok((await call("GET", "/api/documents", undefined, key)).body.documents.some((d) => d.id === doc.id));
+      assert.equal((await call("DELETE", `/api/documents/${doc.id}`, undefined, key)).status, 200);
+      const shared = await call("PUT", `/api/templates/${tmpl.id}/share`, { shared: false }, key);
+      assert.equal(shared.body.openBecause, "it has no owner");
+      assert.equal((await call("DELETE", `/api/templates/${tmpl.id}`, undefined, key)).status, 200);
+      const own = (await call("POST", "/api/templates", { name: "Mine", topic: "t", rounds: 2 }, key)).body.template;
+      assert.equal((await call("PUT", `/api/templates/${own.id}/share`, { shared: false }, key)).body.openBecause, null);
+    });
+
     it("a run cannot use another user's document", async () => {
       stub.reset();
       const keyA = { "x-api-key": userA.apiKey };
@@ -387,6 +415,14 @@ describe("Server", () => {
       const { run } = await waitForStatus(own.body.runId, ["completed", "failed"], keyA);
       assert.equal(run.metadata.status, "completed", run.metadata.error);
     });
+  });
+
+  it("sharing a template says when everyone sees it anyway", async () => {
+    const made = (await call("POST", "/api/templates", { name: "Open", topic: "t", rounds: 2 })).body.template;
+    const off = await call("PUT", `/api/templates/${made.id}/share`, { shared: false });
+    assert.deepEqual(off.body, { ok: true, shared: false, openBecause: "login is off" });
+    assert.ok((await call("GET", "/api/templates")).body.templates.some((t) => t.id === made.id));
+    await call("DELETE", `/api/templates/${made.id}`);
   });
 
   // ── Rate limit for starting discussions ──

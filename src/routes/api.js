@@ -124,8 +124,10 @@ router.get("/users/me", (req, res) => {
 router.delete("/users/:userId", requireAdmin, async (req, res, next) => {
   try {
     validatePathParam(req.params.userId);
-    await store.deleteUser(req.params.userId);
+    const deleted = await store.deleteUser(req.params.userId);
     invalidateUserCache();
+    // A mistyped ID must not look like a key that has been revoked.
+    if (!deleted) throw new AppError("User not found. No key was revoked.", 404);
     res.json({ ok: true });
   } catch (error) {
     next(error);
@@ -910,9 +912,10 @@ router.post("/runs/:runId/evaluate", async (req, res, next) => {
       accumulateUsage(run.metadata.tokenUsage, usage);
       countOtherModelUsage(run.metadata, model, usage);
     };
-    const claims = await extractClaims(run, llmService, override, countUsage);
-    const graph = await buildArgumentGraph(claims, llmService, override, countUsage);
-    const metrics = computeMetrics(graph, run);
+    const notes = [];
+    const claims = await extractClaims(run, llmService, override, countUsage, null, notes);
+    const graph = await buildArgumentGraph(claims, llmService, override, countUsage, notes);
+    const metrics = { ...computeMetrics(graph, run), notes };
     run.metadata.argumentGraph = graph;
     run.metadata.evaluationMetrics = metrics;
     await store.saveRun(run);
@@ -969,7 +972,9 @@ router.put("/templates/:templateId/share", async (req, res, next) => {
     }
     tmpl.shared = req.body.shared !== false;
     await store.updateTemplate(req.params.templateId, tmpl);
-    res.json({ ok: true, shared: tmpl.shared });
+    // Some templates are listed for everyone whether they are shared or not.
+    const openBecause = !config.requireAuth ? "login is off" : !tmpl.userId ? "it has no owner" : null;
+    res.json({ ok: true, shared: tmpl.shared, openBecause });
   } catch (error) {
     next(error);
   }

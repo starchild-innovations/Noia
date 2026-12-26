@@ -1,4 +1,7 @@
 export const PRICING = {
+  // GPT-6 Luna: prompts up to 272K tokens. OpenAI's higher rate for longer ones
+  // ($0.20 / $0.75) is not applied; the README says so.
+  "gpt-6-luna": { input: 0.10, output: 0.50 },
   "gpt-4.1": { input: 2.00, output: 8.00 },
   "gpt-4.1-mini": { input: 0.40, output: 1.60 },
   "gpt-4.1-nano": { input: 0.10, output: 0.40 },
