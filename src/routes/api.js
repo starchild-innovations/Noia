@@ -916,6 +916,15 @@ router.post("/runs/:runId/evaluate", async (req, res, next) => {
     const claims = await extractClaims(run, llmService, override, countUsage, null, notes);
     const graph = await buildArgumentGraph(claims, llmService, override, countUsage, notes);
     const metrics = { ...computeMetrics(graph, run), notes };
+    // A re-run whose model calls failed must not replace an evaluation that worked.
+    const saved = run.metadata.argumentGraph || {};
+    const lostClaims = claims.length === 0 && notes.length > 0 && (saved.nodes || []).length > 0;
+    const lostLinks = graph.linksMeasured === false && (saved.edges || []).length > 0;
+    if (lostClaims || lostLinks) {
+      await store.saveRun(run); // the tokens of the calls that did answer
+      const reasons = notes.filter((note) => !note.startsWith("The scores use "));
+      throw new AppError(`The evaluation failed, so the saved one was kept. ${reasons.join(" ")}`, 502);
+    }
     run.metadata.argumentGraph = graph;
     run.metadata.evaluationMetrics = metrics;
     await store.saveRun(run);

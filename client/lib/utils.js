@@ -49,7 +49,8 @@ export function measuredScore(metrics, key) {
 
 // The line shown when an evaluation ends.
 export function evaluationDoneMessage(metrics) {
-  return metrics && metrics.notes && metrics.notes.length > 0
+  const failed = ((metrics && metrics.notes) || []).some((note) => !note.startsWith("The scores use "));
+  return failed
     ? "Discussion evaluation finished, but part of it could not be measured."
     : "Discussion evaluation complete.";
 }

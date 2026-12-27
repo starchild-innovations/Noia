@@ -504,4 +504,22 @@ describe("Server", () => {
     const after = (await call("GET", `/api/runs/${done.id}`)).body.run.metadata.tokenUsage.total_tokens;
     assert.equal(after, before + modelCalls * 150);
   });
+
+  it("a re-run whose model calls fail keeps the saved evaluation and says why", async () => {
+    stub.reset();
+    const list = await call("GET", "/api/runs");
+    const done = list.body.runs.find((r) => r.status === "completed");
+    assert.equal((await call("POST", `/api/runs/${done.id}/evaluate`)).status, 200);
+    const before = (await call("GET", `/api/runs/${done.id}/evaluation`)).body;
+    assert.ok(before.graph.nodes.length > 0);
+    try {
+      stub.fail("claims");
+      const res = await call("POST", `/api/runs/${done.id}/evaluate`);
+      assert.equal(res.status, 502, res.text);
+      assert.match(res.body.error, /saved one was kept\. Claims could not be read from \d+ of \d+ replies: /);
+      assert.deepEqual((await call("GET", `/api/runs/${done.id}/evaluation`)).body, before);
+    } finally {
+      stub.reset();
+    }
+  });
 });

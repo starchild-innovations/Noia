@@ -91,7 +91,7 @@ client/                            Svelte 5 frontend (20 components)
 - **Agent memory** - Each run adds a few lines to what an agent already remembers. With an OpenAI key, an agent is given the five passages most related to the topic; without one, or while an edit is still being indexed, it gets its whole memory. When a memory grows past 30 sections, the older ones are summarized, after a snapshot is saved.
 - **Interactive mode** - Pause between rounds for user guidance
 - **Run management** - Branch from any round, compare runs side-by-side
-- **Evaluation** - Claim extraction, argument graph visualization, consensus metrics. A score that could not be worked out reads "not measured", with the reason when a model call failed or was cut off.
+- **Evaluation** - Claim extraction, argument graph visualization, consensus metrics. A score that could not be worked out reads "not measured", with the reason when a model call failed or was cut off. The scores use at most 50 claims; when a discussion has more, they are taken evenly from all rounds and the page says how many were used.
 - **Export** - Markdown and HTML report export
 - **Cost tracking** - Token counting and cost estimates for the model calls in a run that return text (debate, summaries, title, memory updates and evaluation), for the OpenAI and Anthropic models it supports. A call that fails or comes back with no text is not counted, though the provider may bill it. An evaluation re-run through `POST /api/runs/:runId/evaluate` is added to the run's tokens too. An agent or coordinator with its own model setting is costed at that model's price; a model with no price on record is named in the cost line as not priced (for example "~$0.22 + gpt-5 tokens not priced") rather than counted at $0. Provider web-search fees, OpenAI embedding calls (memory recall and document search) and occasional automatic memory pruning are not included. Prompt-cache prices and OpenAI's higher rate for prompts over 272,000 tokens are not applied. The estimate shown before a run does not count a model's thinking, which is billed as output.
 - **Usage dashboard** - Aggregated token/cost analytics by model, day, and run
@@ -147,7 +147,7 @@ Default is 4 rounds (configurable 2-8):
 | GET | `/api/runs/:runId/export/md` | Export Markdown |
 | GET | `/api/runs/:runId/export/html` | Export HTML |
 | GET/POST/DELETE | `/api/runs/:runId/annotations` | Annotation CRUD |
-| POST | `/api/runs/:runId/evaluate` | Evaluate discussion |
+| POST | `/api/runs/:runId/evaluate` | Evaluate discussion. If the model calls fail, a saved evaluation is kept and the answer is an error (502) with the reason. |
 | GET | `/api/runs/:runId/evaluation` | The saved argument graph and consensus metrics. A score that was not measured is `null`, and `notes` says what could not be read. |
 | GET | `/api/agents` | List agents |
 | GET/PUT | `/api/agents/:id/memory` | Agent memory. GET also returns a `version`; send it back with PUT and the save is refused (409) if the memory has changed since. Without it, PUT replaces whatever is there. |

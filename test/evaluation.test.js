@@ -167,6 +167,26 @@ describe("An evaluation whose model calls failed or were cut off", () => {
     assert.deepEqual(notes, ["Claims could not be read from 1 of 3 replies: the reply reached its length limit."]);
   });
 
+  it("a long discussion is scored on all its rounds, and says how many claims were used", async () => {
+    const many = [];
+    for (let round = 1; round <= 7; round++) {
+      for (const agent of ["a1", "a2", "a3"]) {
+        for (let i = 0; i < 6; i++) many.push({ id: `${round}-${agent}-${i}`, text: "t", type: "position", confidence: "low", sourceAgentId: agent, sourceRound: round });
+      }
+    }
+    const notes = [];
+    const graph = await buildArgumentGraph(many, answering({ text: "[]" }), {}, null, notes);
+    const metrics = computeMetrics(graph, run);
+    assert.equal(metrics.totalClaims, 50);
+    assert.deepEqual(Object.keys(metrics.claimsByRound), ["1", "2", "3", "4", "5", "6", "7"]);
+    assert.ok(Object.values(metrics.claimsByRound).every((n) => n === 7 || n === 8), JSON.stringify(metrics.claimsByRound));
+    assert.ok(Object.values(metrics.claimsByAgent).every((n) => n >= 14), JSON.stringify(metrics.claimsByAgent));
+    assert.deepEqual(notes, ["The scores use 50 of the 126 claims found, spread over all rounds."]);
+    const { evaluationDoneMessage } = await import("../client/lib/utils.js");
+    assert.equal(evaluationDoneMessage({ notes }), "Discussion evaluation complete.");
+    assert.match(evaluationDoneMessage({ notes: ["Claims could not be read from 1 of 3 replies: no."] }), /part of it could not be measured/);
+  });
+
   it("both pages show 'not measured', also for runs evaluated by an earlier version", async () => {
     const { measuredScore, evaluationDoneMessage } = await import("../client/lib/utils.js");
     const app = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8").replace(/\r\n/g, "\n");

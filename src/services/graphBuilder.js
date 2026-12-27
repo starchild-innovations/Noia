@@ -1,6 +1,36 @@
 const { logger } = require("../utils/logger");
 const { readJsonArray } = require("./claimExtractor");
 
+// One call compares this many claims at most.
+const MAX_CLAIMS = 50;
+
+// At most `max` claims, taken in turn from each round and, within it, from each agent, so
+// that a long discussion is scored on all its rounds and not only the first ones. They
+// stay in the order they were made.
+function spreadClaims(claims, max = MAX_CLAIMS) {
+  if (claims.length <= max) return claims;
+  const rounds = new Map();
+  for (const claim of claims) {
+    if (!rounds.has(claim.sourceRound)) rounds.set(claim.sourceRound, new Map());
+    const agents = rounds.get(claim.sourceRound);
+    if (!agents.has(claim.sourceAgentId)) agents.set(claim.sourceAgentId, []);
+    agents.get(claim.sourceAgentId).push(claim);
+  }
+  // Each round's claims, one agent after the other.
+  const queues = [...rounds.values()].map((agents) => {
+    const lists = [...agents.values()];
+    const longest = Math.max(...lists.map((list) => list.length));
+    return Array.from({ length: longest }, (_, i) => lists.map((list) => list[i])).flat().filter(Boolean);
+  });
+  const picked = new Set();
+  for (let i = 0; picked.size < max; i++) {
+    for (const queue of queues) {
+      if (i < queue.length && picked.size < max) picked.add(queue[i]);
+    }
+  }
+  return claims.filter((claim) => picked.has(claim));
+}
+
 // The graph's `linksMeasured` is false when the links between claims could not be
 // worked out; `notes` then gets a line for the reader (see extractClaims).
 async function buildArgumentGraph(claims, llmService, override = {}, onUsage = null, notes = null) {
@@ -8,8 +38,10 @@ async function buildArgumentGraph(claims, llmService, override = {}, onUsage = n
     return { nodes: [], edges: [] };
   }
 
-  // Limit claims for LLM processing
-  const limitedClaims = claims.slice(0, 50);
+  const limitedClaims = spreadClaims(claims);
+  if (notes && limitedClaims.length < claims.length) {
+    notes.push(`The scores use ${limitedClaims.length} of the ${claims.length} claims found, spread over all rounds.`);
+  }
   const nodes = limitedClaims.map((c) => ({
     id: c.id,
     text: c.text,
