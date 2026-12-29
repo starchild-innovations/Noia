@@ -7,13 +7,26 @@ const rateLimit = require("express-rate-limit");
 const morgan = require("morgan");
 const { config } = require("./src/config");
 const { createLocalGuard } = require("./src/middleware/localGuard");
-const apiRouter = require("./src/routes/api");
+const apiRouter = loadApiRouter();
 const { ensureBootstrap } = require("./src/storage/bootstrap");
 const { logger } = require("./src/utils/logger");
 const { toAppError } = require("./src/utils/errors");
 const { shutdownAll } = require("./src/orchestrator/runManager");
 const { requestIdMiddleware } = require("./src/middleware/requestId");
 const { retiredModelWarning } = require("./src/services/retiredModels");
+const { oldPageWarning } = require("./src/utils/pageBuild");
+
+// Loading the routes opens the storage. A missing SQLite driver is explained in one
+// line instead of a stack trace.
+function loadApiRouter() {
+  try {
+    return require("./src/routes/api");
+  } catch (error) {
+    if (error.code !== "SQLITE_DRIVER_MISSING" || require.main !== module) throw error;
+    console.error(error.message);
+    process.exit(1);
+  }
+}
 
 // The stricter limit is for starting paid work: a new discussion, or a branch
 // of one. Cancelling, answering a pause, reading and streaming do not count.
@@ -145,6 +158,9 @@ async function start() {
   // A .env copied from an earlier version names a model that OpenAI is shutting down.
   const modelWarning = provider === "anthropic" ? null : retiredModelWarning(config.openai.model);
   if (modelWarning) logger.warn(modelWarning);
+
+  const pageWarning = oldPageWarning(__dirname);
+  if (pageWarning) logger.warn(pageWarning);
 
   await ensureBootstrap();
 

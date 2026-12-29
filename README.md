@@ -28,6 +28,19 @@ npm start
 # http://localhost:3000
 ```
 
+### Updating
+
+Stop Noia, then in its folder run:
+
+```bash
+git pull
+npm ci
+npm run build        # the web page is built, so without this you keep the old one
+npm start
+```
+
+Your runs, agents and settings are kept. If the page was built from another version, Noia says so when it starts. With Docker: `git pull`, then `docker compose up -d --build`.
+
 ### Development
 
 ```bash
