@@ -4,7 +4,7 @@ const { config } = require("../config");
 const { createStore } = require("../storage/index");
 const { ensureAgentsInStore } = require("../storage/bootstrap");
 const { createLLMService, createLLMServiceForProvider } = require("../services/llmFactory");
-const { validateDiscussionRequest, textField } = require("../services/outputValidator");
+const { validateDiscussionRequest, textField, endsWithReport, FINAL_STAGE } = require("../services/outputValidator");
 const { AppError } = require("../utils/errors");
 const { DiscussionOrchestrator, accumulateUsage, countOtherModelUsage } = require("../orchestrator/discussionOrchestrator");
 const { AGENTS, getAgent, getScientistAgentIds, addAgent, removeAgent, DEFAULT_AGENTS } = require("../agents/registry");
@@ -106,7 +106,7 @@ function assertActiveRunOwner(runId, req) {
 
 router.post("/users", requireAdmin, async (req, res, next) => {
   try {
-    const name = (req.body && req.body.name || "").trim();
+    const name = textField(req.body && req.body.name, "User name");
     if (!name) throw new AppError("User name is required.", 400);
     const user = await store.createUser({ name });
     invalidateUserCache();
@@ -136,10 +136,12 @@ router.delete("/users/:userId", requireAdmin, async (req, res, next) => {
 
 router.get("/runs", async (req, res, next) => {
   try {
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const page = Math.min(1_000_000, Math.max(1, parseInt(req.query.page, 10) || 1));
     const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 50));
     const userId = config.requireAuth && req.user && !req.user.isAdmin ? req.user.id : undefined;
-    const result = await store.listRuns({ page, limit, userId });
+    // `q` looks in the title, topic and ID of every run, not only those on this page.
+    const query = textField(req.query.q, "The search text (q)");
+    const result = await store.listRuns({ page, limit, userId, query });
     res.json(result);
   } catch (error) {
     next(error);
@@ -197,12 +199,25 @@ router.get("/runs/:runId", async (req, res, next) => {
   }
 });
 
+// A whole number from the query. A missing one is `fallback`; one outside the
+// limits is refused, because the estimate counts through every round.
+function queryNumber(value, fallback, { label, min, max }) {
+  const text = textField(value, label);
+  if (!text) return fallback;
+  const number = /^\d+$/.test(text) ? Number(text) : NaN;
+  if (!(number >= min && number <= max)) {
+    throw new AppError(`${label} must be a whole number between ${min} and ${max}.`, 400);
+  }
+  return number;
+}
+
 router.get("/cost/estimate", (req, res) => {
-  const model = req.query.model || DEFAULT_MODEL;
-  const topicLength = parseInt(req.query.topicLength, 10) || 200;
-  const rounds = parseInt(req.query.rounds, 10) || 4;
+  const model = textField(req.query.model, "Model") || DEFAULT_MODEL;
+  // A request, and so a topic, can be 2 MB at most; a run has 2 to 8 rounds.
+  const topicLength = queryNumber(req.query.topicLength, 200, { label: "topicLength", min: 0, max: 2_000_000 });
+  const rounds = queryNumber(req.query.rounds, 4, { label: "Rounds", min: 2, max: 8 });
   // Every agent but the coordinator takes part in a debate, custom ones too.
-  const agentCount = parseInt(req.query.agentCount, 10) || getScientistAgentIds().length;
+  const agentCount = queryNumber(req.query.agentCount, getScientistAgentIds().length, { label: "agentCount", min: 1, max: 1000 });
   const estimate = estimateRunCost(model, topicLength, rounds, agentCount);
   res.json({ estimate });
 });
@@ -654,6 +669,12 @@ router.post("/agents", requireAdminIfAuth, async (req, res, next) => {
 
     const agentId = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     if (!agentId) throw new AppError("Invalid agent name.", 400);
+    // All checked before anything is saved, so a refused agent is not half made.
+    for (const [field, label] of [["identity", "Identity"], ["system", "System prompt"], ["memory", "Memory"]]) {
+      textField(req.body[field], label);
+    }
+    const purpose = textField(req.body.purpose, "Purpose");
+    const model = textField(req.body.model, "Model");
 
     const builtInIds = DEFAULT_AGENTS.map((a) => a.id);
     if (builtInIds.includes(agentId)) throw new AppError("Cannot overwrite built-in agents.", 400);
@@ -669,15 +690,15 @@ router.post("/agents", requireAdminIfAuth, async (req, res, next) => {
       memory: req.body.memory || "# Memory\n"
     });
 
-    if (req.body.model) {
-      await store.saveAgentConfig(agentId, { model: req.body.model });
+    if (model) {
+      await store.saveAgentConfig(agentId, { model });
     }
 
     const agentDef = {
       id: agentId,
       name,
       shortName: name.split(" ").pop(),
-      purpose: req.body.purpose || "Custom agent",
+      purpose: purpose || "Custom agent",
       color: "var(--agent-custom)"
     };
     addAgent(agentDef);
@@ -799,12 +820,19 @@ router.post("/runs/:runId/branch", async (req, res, next) => {
     if (afterRound > maxRound) {
       throw new AppError(`Round ${afterRound} does not exist in this run.`, 400);
     }
+    if (afterRound >= sourceRun.rounds) {
+      throw new AppError(`Round ${afterRound} is the last round of this run, so nothing would follow it. Branch from an earlier round.`, 400);
+    }
 
     // Checked before anything is saved: a refused branch leaves no run behind.
     const branchSettings = req.body.settings || sourceRun.settings || {};
     await assertDocumentsUsable(branchSettings, req);
 
     const newRun = await store.cloneRunUpToRound(req.params.runId, afterRound);
+    // Stages saved by v0.1.24 or earlier may end without the report stage: the branch gets it.
+    if (newRun.stages && newRun.stages.length > 0 && !endsWithReport(newRun.stages)) {
+      newRun.stages = [...newRun.stages.slice(0, -1), { name: FINAL_STAGE, instruction: "" }];
+    }
     newRun.metadata = {
       status: "running",
       medicalTopic: false,
@@ -894,6 +922,13 @@ router.get("/runs/:runId/evaluation", async (req, res, next) => {
   }
 });
 
+// An evaluation takes a while. A run deleted meanwhile must stay deleted.
+async function saveEvaluated(run) {
+  if (!(await store.saveRun(run, { onlyIfStored: true }))) {
+    throw new AppError("This run was deleted while it was being evaluated, so nothing was saved.", 404);
+  }
+}
+
 router.post("/runs/:runId/evaluate", async (req, res, next) => {
   try {
     validatePathParam(req.params.runId);
@@ -921,13 +956,13 @@ router.post("/runs/:runId/evaluate", async (req, res, next) => {
     const lostClaims = claims.length === 0 && notes.length > 0 && (saved.nodes || []).length > 0;
     const lostLinks = graph.linksMeasured === false && (saved.edges || []).length > 0;
     if (lostClaims || lostLinks) {
-      await store.saveRun(run); // the tokens of the calls that did answer
+      await saveEvaluated(run); // the tokens of the calls that did answer
       const reasons = notes.filter((note) => !note.startsWith("The scores use "));
       throw new AppError(`The evaluation failed, so the saved one was kept. ${reasons.join(" ")}`, 502);
     }
     run.metadata.argumentGraph = graph;
     run.metadata.evaluationMetrics = metrics;
-    await store.saveRun(run);
+    await saveEvaluated(run);
     res.json({ graph, metrics });
   } catch (error) {
     next(error);

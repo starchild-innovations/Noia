@@ -30,6 +30,14 @@ function textField(value, label) {
   return value.trim();
 }
 
+const FINAL_STAGE = "final-synthesis";
+
+// True when these stages end with the one in which the coordinator writes the
+// report. Without it a run would finish, be paid for, and have no report.
+function endsWithReport(stages) {
+  return stages.length > 0 && stages[stages.length - 1].name === FINAL_STAGE;
+}
+
 const NOT_WRITTEN = "Not written: the reply was cut off before this section.";
 
 function validateDiscussionRequest(payload) {
@@ -55,10 +63,15 @@ function validateDiscussionRequest(payload) {
         throw new AppError(`Stage ${i + 1} must be an object with a name and an instruction.`, 400);
       }
       return {
-        name: textField(s.name, `The name of stage ${i + 1}`) || (i === rounds - 1 ? "final-synthesis" : `stage-${i + 1}`),
+        name: textField(s.name, `The name of stage ${i + 1}`) || (i === rounds - 1 ? FINAL_STAGE : `stage-${i + 1}`),
         instruction: textField(s.instruction, `The instruction of stage ${i + 1}`)
       };
     });
+    const last = stages[rounds - 1];
+    if (/^final[\s_-]*synthesis$/i.test(last.name)) last.name = FINAL_STAGE;
+    if (!endsWithReport(stages)) {
+      throw new AppError(`The last stage must be named "${FINAL_STAGE}": the coordinator writes the final report there. It is named "${last.name}" now.`, 400);
+    }
   }
 
   const settings = payload.settings || {};
@@ -157,6 +170,8 @@ function buildFallbackFinalReport(topic) {
 module.exports = {
   textField,
   validateDiscussionRequest,
+  FINAL_STAGE,
+  endsWithReport,
   ensureAgentResponseStructure,
   ensureFinalReportStructure,
   FINAL_REQUIRED_SECTIONS

@@ -92,7 +92,7 @@
 
 <div class="rounds" aria-label="Discussion rounds">
   {#each rounds as round (round.round)}
-    <RoundCard {round} {runId} />
+    <RoundCard {round} {runId} isLast={Boolean(run?.rounds) && round.round >= run.rounds} />
   {/each}
 </div>
 

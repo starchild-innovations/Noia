@@ -322,3 +322,110 @@ describe("Branching on the page", () => {
     }
   });
 });
+
+describe("The session history on both pages", () => {
+  // A server with these runs, newest first.
+  const serverWith = (count, asked) => async (page, limit, q = "") => {
+    asked.push([page, limit, q]);
+    const all = Array.from({ length: count }, (_, i) => ({ id: `run-${count - i}`, title: `Run ${count - i}`, status: "completed" })).filter((r) => r.title.includes(q));
+    return { runs: all.slice((page - 1) * limit, page * limit), total: all.length };
+  };
+
+  it("the built page can load every run, a step at a time", async () => {
+    const { fetchRuns, HISTORY_STEP } = await import("../client/lib/history.js");
+    const asked = [];
+    const getRuns = serverWith(460, asked);
+    let list = await fetchRuns(HISTORY_STEP, "", getRuns);
+    assert.deepEqual([list.runs.length, list.total], [50, 460]);
+    list = await fetchRuns(100, "", getRuns);
+    assert.equal(list.runs.length, 100);
+    asked.length = 0;
+    list = await fetchRuns(500, "", getRuns);
+    assert.equal(list.runs.length, 460);
+    assert.deepEqual(asked.map(([page, limit]) => [page, limit]), [[1, 200], [2, 200], [3, 200]]);
+    assert.deepEqual((await fetchRuns(50, "Run 46", getRuns)).runs.map((r) => r.id), ["run-460", "run-46"]);
+    assert.deepEqual(await fetchRuns(50, "", serverWith(0, [])), { runs: [], total: 0 });
+  });
+
+  it("every part of the built page that reloads the history keeps the filter and the older runs", () => {
+    for (const file of ["client/App.svelte", "client/lib/sse.js", "client/components/RoundCard.svelte", "client/components/HistoryList.svelte"]) {
+      assert.match(read(file), /loadHistory\(/, file);
+      assert.doesNotMatch(read(file), /api\.getRuns\(/, file);
+    }
+    assert.match(read("client/components/HistoryList.svelte"), /\$historyRuns\.length < \$historyTotal/);
+  });
+
+  it("the plain page asks the server for the filter and offers the older runs", async () => {
+    const app = read("public/app.js");
+    const asked = [];
+    const getRuns = serverWith(120, asked);
+    const node = () => ({ children: [], textContent: "", setAttribute() {}, addEventListener(name, fn) { this[name] = fn; }, appendChild(c) { this.children.push(c); } });
+    const els = { historyList: { ...node(), set innerHTML(_v) { this.children = []; } }, historySearch: { value: "" } };
+    // init() loads the history at once, so what it uses must be set above that call.
+    const vars = app.slice(app.indexOf("let _historyRuns = [];"), app.indexOf("\ninit();\n"));
+    assert.match(vars, /const HISTORY_STEP = 50;/);
+    const at = app.indexOf("async function loadHistory(");
+    const page = new Function("els", "state", "document", "escapeHtml", "fetchJson", "showToast", "setTimeout", "clearTimeout",
+      `${vars}${app.slice(at, app.indexOf("async function loadAgents()", at))}\nreturn { loadHistory, onHistorySearch };`
+    )(els, {}, { createElement: node }, String, (url) => {
+      const q = new URL(url, "http://x").searchParams;
+      return getRuns(Number(q.get("page")), Number(q.get("limit")), q.get("q"));
+    }, assert.fail, (fn) => { fn(); }, () => {});
+    const rows = () => els.historyList.children.filter((c) => c.className === "history-item").length;
+    const last = () => els.historyList.children.at(-1);
+
+    await page.loadHistory();
+    assert.equal(rows(), 50);
+    assert.equal(last().textContent, "Showing the newest 50 of 120 runs. ");
+    last().children[0].click();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(rows(), 100);
+    await page.loadHistory(); // a run ended: as many as before
+    assert.equal(rows(), 100);
+
+    els.historySearch.value = " Run 7 ";
+    page.onHistorySearch();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(asked.at(-1)[2], "Run 7");
+    assert.equal(rows(), 11); // 7 and 70 to 79
+    els.historySearch.value = "nothing";
+    page.onHistorySearch();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(last().textContent, 'No saved run has "nothing" in its title, topic or ID.');
+  });
+});
+
+describe("What the pages offer on a round", () => {
+  it("no Branch on the last round, and the user's guidance is shown", () => {
+    const card = read("client/components/RoundCard.svelte");
+    assert.match(card, /\{#if !isLast\}\s*<button class="branch-btn"/);
+    assert.match(card, /User guidance: \{round\.userInput\}/);
+    assert.match(read("client/components/DiscussionRun.svelte"), /isLast=\{Boolean\(run\?\.rounds\) && round\.round >= run\.rounds\}/);
+
+    const app = read("public/app.js");
+    const wire = new Function("state", "onBranchFromRound", `${pageFunction(app, "wireBranchBtn")}\nreturn wireBranchBtn;`)({}, () => {});
+    const button = () => ({ removed: false, remove() { this.removed = true; }, addEventListener() {} });
+    const [middle, end] = [button(), button()];
+    wire({ querySelector: () => middle }, "run-1", 1, false);
+    wire({ querySelector: () => end }, "run-1", 2, true);
+    assert.deepEqual([middle.removed, end.removed], [false, true]);
+    assert.equal((app.match(/showGuidance\(card, /g) || []).length, 2);
+  });
+
+  it("no cost figure, and no request, for a number of rounds a discussion cannot have", async () => {
+    const app = read("public/app.js");
+    const asked = [];
+    const classes = new Set();
+    const els = { topicInput: { value: "Batteries" }, roundsInput: { value: "44444444444444" }, estimatedCost: {}, costEstimate: { classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c) } } };
+    const update = new Function("els", "fetchJson", "formatCost", `let _estimateAsked = 0;\n${pageFunction(app, "updateCostEstimate")}\nreturn updateCostEstimate;`)(
+      els, async (url) => { asked.push(url); return { estimate: { estimatedCost: 0.5 } }; }, String);
+    await update();
+    assert.deepEqual(asked, []);
+    assert.ok(classes.has("hidden"));
+    els.roundsInput.value = "4";
+    await update();
+    assert.equal(asked.length, 1);
+    assert.ok(!classes.has("hidden"));
+    assert.match(read("client/components/DiscussionForm.svelte"), /!Number\.isInteger\(rounds\) \|\| rounds < 2 \|\| rounds > 8\) \{ estimatedCost = ""; return; \}/);
+  });
+});

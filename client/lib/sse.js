@@ -2,10 +2,11 @@ import { get } from "svelte/store";
 import {
   activeRunId, currentRun, currentModel, liveTokens, liveModelUsage, liveTitle,
   sseRounds, sseFinalReport, sseIsPaused, ssePausedRound,
-  sseResearchSources, statusText, historyRuns, agents
+  sseResearchSources, statusText, agents
 } from "../stores.js";
 import { api } from "./api.js";
 import { addUsage, usageTotals } from "./costs.js";
+import { loadHistory } from "./history.js";
 import { addToast } from "./toastManager.js";
 import { forgetMyRun, mergeFinishedRounds } from "./runSession.js";
 import { evaluationDoneMessage } from "./utils.js";
@@ -52,7 +53,7 @@ export function connectSSE(runId) {
       const data = JSON.parse(e.data);
       sseRounds.update((rounds) => [
         ...rounds,
-        { round: data.round, stage: data.stage, coordinatorPrompt: data.coordinatorPrompt || "", messages: [] }
+        { round: data.round, stage: data.stage, coordinatorPrompt: data.coordinatorPrompt || "", userInput: data.userInput || "", messages: [] }
       ]);
       statusText.set(`Round ${data.round}: ${data.stage}`);
     } catch { /* ignore */ }
@@ -337,7 +338,6 @@ async function refreshAgents() {
 
 async function refreshHistory() {
   try {
-    const data = await api.getRuns();
-    historyRuns.set(data.runs || []);
+    await loadHistory();
   } catch { /* ignore */ }
 }

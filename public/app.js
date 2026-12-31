@@ -57,6 +57,8 @@ const PRICING = {
   "o3": { input: 2.00, output: 8.00 },
   "o3-mini": { input: 1.10, output: 4.40 },
   "o4-mini": { input: 1.10, output: 4.40 },
+  "claude-opus-5-6": { input: 4.00, output: 20.00 },
+  "claude-sonnet-5-6": { input: 2.00, output: 10.00 },
   "claude-opus-5-5": { input: 4.00, output: 20.00 },
   "claude-sonnet-5-5": { input: 2.00, output: 10.00 },
   // Haiku 5.5: prompts up to 100K tokens; above that $0.50 / $2.50.
@@ -181,6 +183,14 @@ const els = {
   compareColA: document.getElementById("compareColA"),
   compareColB: document.getElementById("compareColB")
 };
+
+// The session history. Set before init(), which loads it straight away.
+let _historyRuns = [];
+let _historyTotal = 0;
+let _historyQuery = "";
+let _historyAsked = 0;
+let _historyTimer = null;
+const HISTORY_STEP = 50;
 
 init();
 
@@ -676,15 +686,20 @@ async function onSkipUserInput() {
   }
 }
 
+let _estimateAsked = 0;
+
 async function updateCostEstimate() {
+  const mine = ++_estimateAsked;
   const topic = els.topicInput.value.trim();
   const rounds = Number(els.roundsInput.value || 4);
-  if (!topic) {
+  // No figure for a number of rounds a discussion cannot have.
+  if (!topic || !Number.isInteger(rounds) || rounds < 2 || rounds > 8) {
     els.costEstimate.classList.add("hidden");
     return;
   }
   try {
     const data = await fetchJson(`/api/cost/estimate?topicLength=${topic.length}&rounds=${rounds}`);
+    if (mine !== _estimateAsked) return; // typed on since: a later answer decides
     if (data.estimate && data.estimate.estimatedCost > 0) {
       els.estimatedCost.textContent = formatCost(data.estimate.estimatedCost);
       els.costEstimate.classList.remove("hidden");
@@ -826,9 +841,11 @@ async function onBranchFromRound(runId, round) {
   }
 }
 
-function wireBranchBtn(roundCard, runId, round) {
+function wireBranchBtn(roundCard, runId, round, isLast) {
   const btn = roundCard.querySelector(".branch-btn");
   if (!btn) return;
+  // Nothing follows the last round, so there is nothing to branch into.
+  if (isLast) { btn.remove(); return; }
   if (state.activeRunId) btn.disabled = true;
   btn.addEventListener("click", () => onBranchFromRound(runId, round));
 }
@@ -929,6 +946,13 @@ async function loadRunById(runId) {
   } catch { /* ignore */ }
 }
 
+// What the user wrote in the pause before this round.
+function showGuidance(roundCard, text) {
+  const line = roundCard.querySelector(".user-guidance");
+  line.textContent = text ? `User guidance: ${text}` : "";
+  line.classList.toggle("hidden", !text);
+}
+
 function appendRoundCard(data) {
   const fragment = els.roundTemplate.content.cloneNode(true);
   const card = fragment.querySelector(".round-card");
@@ -936,6 +960,7 @@ function appendRoundCard(data) {
   card.querySelector(".coordinator-line").textContent = data.coordinatorPrompt
     ? `Coordinator: ${data.coordinatorPrompt}`
     : "";
+  showGuidance(card, data.userInput);
   els.roundsContainer.appendChild(fragment);
   const appended = els.roundsContainer.lastElementChild;
   appended.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -1026,13 +1051,31 @@ function displayTokens(usage, model, modelUsage) {
   els.tokenSummary.classList.remove("hidden");
 }
 
-let _historyRuns = [];
+// The newest `count` runs, or those that match the filter: as client/lib/history.js.
+async function loadHistory(count = Math.max(HISTORY_STEP, _historyRuns.length)) {
+  const mine = ++_historyAsked;
+  const size = Math.min(count, 200); // the server's own limit
+  const byId = new Map();
+  let total = 0;
+  for (let page = 1; ; page += 1) {
+    const data = await fetchJson(`/api/runs?page=${page}&limit=${size}&q=${encodeURIComponent(_historyQuery)}`);
+    const runs = data.runs || [];
+    total = data.total || 0;
+    for (const run of runs) byId.set(run.id, run);
+    if (runs.length === 0 || page * size >= Math.min(count, total)) break;
+  }
+  if (mine !== _historyAsked) return; // a later request (more typing) decides
+  _historyRuns = [...byId.values()].slice(0, count);
+  _historyTotal = total;
+  renderHistory(_historyRuns);
+}
 
-async function loadHistory() {
-  const data = await fetchJson("/api/runs");
-  const runs = data.runs || [];
-  _historyRuns = runs;
-  renderHistory(runs);
+async function showHistory(count) {
+  try {
+    await loadHistory(count);
+  } catch (error) {
+    showToast(error.message || "Could not load the session history.", "error");
+  }
 }
 
 function renderHistory(runs) {
@@ -1094,24 +1137,32 @@ function renderHistory(runs) {
   }
 
   if (!runs.length) {
-    els.historyList.innerHTML = "<p>No saved runs yet.</p>";
+    const none = document.createElement("p");
+    none.textContent = _historyQuery ? `No saved run has "${_historyQuery}" in its title, topic or ID.` : "No saved runs yet.";
+    els.historyList.appendChild(none);
+  }
+
+  if (runs.length < _historyTotal) {
+    const more = document.createElement("p");
+    more.className = "history-more";
+    more.textContent = `Showing the newest ${runs.length} of ${_historyTotal}${_historyQuery ? " matching" : ""} runs. `;
+    const moreBtn = document.createElement("button");
+    moreBtn.type = "button";
+    moreBtn.textContent = "Show older runs";
+    moreBtn.addEventListener("click", () => showHistory(runs.length + HISTORY_STEP));
+    more.appendChild(moreBtn);
+    els.historyList.appendChild(more);
   }
 }
 
 // Item 9: Search/filter runs
 function onHistorySearch() {
-  const query = els.historySearch.value.trim().toLowerCase();
-  if (!query) {
-    renderHistory(_historyRuns);
-    return;
-  }
-  const filtered = _historyRuns.filter(
-    (run) =>
-      (run.title || "").toLowerCase().includes(query) ||
-      (run.topic || "").toLowerCase().includes(query) ||
-      (run.id || "").toLowerCase().includes(query)
-  );
-  renderHistory(filtered);
+  // The server searches every saved run, once the typing pauses.
+  clearTimeout(_historyTimer);
+  _historyTimer = setTimeout(() => {
+    _historyQuery = els.historySearch.value.trim();
+    showHistory(HISTORY_STEP);
+  }, 250);
 }
 
 async function loadAgents() {
@@ -1277,6 +1328,7 @@ function renderRun(run) {
     const card = fragment.querySelector(".round-card");
     card.querySelector("h3").textContent = `Round ${round.round}: ${round.stage}`;
     card.querySelector(".coordinator-line").textContent = `Coordinator: ${round.coordinatorPrompt || "n/a"}`;
+    showGuidance(card, round.userInput);
 
     const messagesHost = card.querySelector(".messages");
     for (const message of round.messages || []) {
@@ -1302,7 +1354,7 @@ function renderRun(run) {
 
     els.roundsContainer.appendChild(fragment);
     const appendedRound = els.roundsContainer.lastElementChild;
-    wireBranchBtn(appendedRound, run.id, round.round);
+    wireBranchBtn(appendedRound, run.id, round.round, Boolean(run.rounds) && round.round >= run.rounds);
   }
 
   const usage = run.metadata && run.metadata.tokenUsage;

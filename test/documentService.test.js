@@ -146,7 +146,7 @@ describe("DocumentService", () => {
 
     // A key added later cannot search passages that were stored without one.
     let asked = 0;
-    const keyed = { embed: async () => { asked += 1; return [1, 0]; }, searchSimilar: (_q, chunks) => chunks.slice(-1) };
+    const keyed = { embed: async () => { asked += 1; return [1, 0]; }, embedBatch: async (texts) => texts.map(() => [1, 0]), searchSimilar: (_q, chunks) => chunks.slice(-1) };
     const later = new DocumentService({ store, embeddingService: keyed });
     assert.equal(await later.getDocumentContext([doc.id], "coatings", 1000), context);
     assert.equal(asked, 0);
@@ -314,5 +314,87 @@ describe("DocumentService PDF text", () => {
       return new Response(body, { status: 200 });
     });
     await assert.rejects(() => documentService.ingestArxiv("2401.00004"), (err) => err.statusCode === 413);
+  });
+});
+
+describe("How much of a document a prompt gets", () => {
+  const { EmbeddingService } = require("../src/services/embeddingService");
+  const para = (i) => `Paragraph ${i} about coatings. ${"Lorem ipsum dolor sit amet. ".repeat(12)}`.trim();
+  const upload = (service, text) => service.ingestUpload({ buffer: Buffer.from(text), mimetype: "text/plain", originalname: "paper.txt" });
+  let requests;
+  let service;
+
+  beforeEach(async () => {
+    await setup();
+    requests = [];
+    // The real search, with made-up embeddings.
+    const embeddings = new EmbeddingService({ apiKey: "sk-test" });
+    embeddings.client = { embeddings: { create: async ({ input }) => {
+      requests.push([].concat(input).length);
+      return { data: [].concat(input).map((text) => ({ embedding: [text.length % 7, 1] })) };
+    } } };
+    service = new DocumentService({ store, embeddingService: embeddings });
+  });
+
+  afterEach(async () => {
+    await cleanup();
+  });
+
+  it("a Windows text file is split into the same passages as any other", async () => {
+    const paragraphs = Array.from({ length: 300 }, (_, i) => para(i));
+    const unix = await upload(service, paragraphs.join("\n\n"));
+    const windows = await upload(service, paragraphs.join("\r\n\r\n"));
+    const spaced = await upload(service, paragraphs.join("\n  \t\n"));
+    assert.ok(unix.chunksCount > 100);
+    assert.equal(windows.chunksCount, unix.chunksCount);
+    assert.equal(spaced.chunksCount, unix.chunksCount);
+    // Many passages go to OpenAI in one request.
+    assert.ok(requests.length <= 6, String(requests));
+    const context = await service.getDocumentContext([windows.id], "coatings");
+    assert.ok(context.length > 2000 && context.length < 5200, String(context.length));
+  });
+
+  it("a paragraph without an end is cut between sentences or words, and nothing is lost", async () => {
+    const words = Array.from({ length: 4000 }, (_, i) => `word${i}`);
+    for (const [name, text] of [["words", words.join(" ")], ["sentences", words.join(". ")], ["lines", words.join("\r\n")]]) {
+      const { chunks } = await service.getDocument((await upload(service, text)).id);
+      assert.ok(chunks.length > 20, name);
+      assert.ok(chunks.every((c) => c.text.length <= 1000 && c.text.length > 50), name);
+      assert.deepEqual(chunks.map((c) => c.text).join(" ").replace(/\./g, "").split(/\s+/), words, name);
+    }
+    // Text without spaces is cut too, never through the middle of a character.
+    const { chunks } = await service.getDocument((await upload(service, "a" + "\u{1F9EA}".repeat(3000))).id);
+    assert.ok(chunks.length > 5);
+    assert.ok(chunks.every((c) => c.text.length <= 1000 && c.text.isWellFormed()));
+    assert.equal(chunks.map((c) => c.text).join("").length, 6001);
+  });
+
+  it("a document an earlier version stored as one huge passage is cut to fit", async () => {
+    const text = Array.from({ length: 800 }, (_, i) => para(i)).join("\r\n\r\n");
+    await store.saveDocument("doc-old", { id: "doc-old", title: "Old", extractedText: text, chunks: [{ text, embedding: [1, 1] }] });
+    const context = await service.getDocumentContext(["doc-old"], "coatings");
+    assert.ok(context.includes("Paragraph 0 about coatings."));
+    assert.ok(context.length > 7000 && context.length < 8100, String(context.length));
+  });
+
+  it("nine documents give five passages each; more share the same room", async () => {
+    const text = Array.from({ length: 30 }, (_, i) => `${i} ${"x".repeat(990)}`).join("\n\n");
+    const { id } = await upload(service, text);
+    const passages = (context) => (context.match(/x{990}/g) || []).length;
+    assert.equal(passages(await service.getDocumentContext(Array(9).fill(id), "q")), 45);
+    assert.ok((await service.getDocumentContext(Array(40).fill(id), "q")).length < 50_500);
+  });
+
+  it("a failed embedding request is tried again, then only its passages are left out of the search", async () => {
+    let calls = 0;
+    const flaky = new DocumentService({ store, embeddingService: { embedBatch: async (texts) => {
+      calls += 1;
+      if (calls <= 1 || (calls >= 3 && calls <= 4)) throw new Error("busy");
+      return texts.map(() => [1, 0]);
+    } } });
+    const { id } = await upload(flaky, Array.from({ length: 300 }, (_, i) => para(i)).join("\n\n"));
+    const { chunks } = await flaky.getDocument(id);
+    assert.equal(chunks.slice(0, 100).filter((c) => c.embedding.length > 0).length, 100);
+    assert.ok(chunks.slice(100).every((c) => c.embedding.length === 0));
   });
 });

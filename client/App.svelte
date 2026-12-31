@@ -2,7 +2,8 @@
   import { onMount } from "svelte";
   import { api } from "./lib/api.js";
   import { connectSSE, showSavedPart } from "./lib/sse.js";
-  import { agents, historyRuns, templates, activeRunId, statusText } from "./stores.js";
+  import { loadHistory } from "./lib/history.js";
+  import { agents, templates, activeRunId, statusText } from "./stores.js";
   import { runToReattach } from "./lib/runSession.js";
 
   import TopBar from "./components/TopBar.svelte";
@@ -19,12 +20,11 @@
   onMount(async () => {
     $statusText = "Loading";
     try {
-      const [runsData, agentsData, templatesData] = await Promise.all([
-        api.getRuns(),
+      const [agentsData, templatesData] = await Promise.all([
         api.getAgents(),
-        api.getTemplates()
+        api.getTemplates(),
+        loadHistory()
       ]);
-      $historyRuns = runsData.runs || [];
       $agents = agentsData.agents || [];
       $templates = templatesData.templates || [];
     } catch {

@@ -21,6 +21,9 @@ const { cleanSources, mergeSources } = require("../utils/sources");
 const { markCutOff, cutOffReplies } = require("../utils/cutOff");
 const { LONG_PROMPT_TOKENS } = require("../services/costCalculator");
 
+// What the page sends when Skip is pressed on a pause: not guidance.
+const SKIPPED_INPUT = "(No additional user input)";
+
 // Hands the run's cancel signal to every model call a service makes, so a
 // cancelled run stops the request in flight instead of waiting for it.
 function bindCancelSignal(service, signal) {
@@ -158,14 +161,17 @@ class DiscussionOrchestrator {
         if (isCancelled()) return await endCancelled();
 
         const stage = resolveStage(round, rounds, stages);
+        // What the user wrote in the pause before this round. It is saved with the round.
+        const userInput = run._userInput || "";
 
         if (stage === "final-synthesis") {
-          if (emitter) emitter.emit("round-start", { round, stage, coordinatorPrompt: "Producing final synthesis..." });
+          if (emitter) emitter.emit("round-start", { round, stage, coordinatorPrompt: "Producing final synthesis...", userInput });
           const finalPrompt = composeCoordinatorFinalPrompt({
             topic,
             discussionText: serializeTranscript(run.roundMessages),
             isMedicalTopic: medicalTopic,
-            researchContext: run._researchContext || ""
+            researchContext: run._researchContext || "",
+            userInput
           });
 
           const coordinatorConfig = agentConfigs.coordinator;
@@ -243,8 +249,10 @@ class DiscussionOrchestrator {
             round,
             stage,
             coordinatorPrompt: "Produce final synthesis with the 10 required sections.",
+            ...(userInput ? { userInput } : {}),
             messages: []
           });
+          run._userInput = "";
 
           run.finalReport = finalReport;
 
@@ -268,12 +276,13 @@ class DiscussionOrchestrator {
 
         const customInstruction = stages && stages[round - 1] ? stages[round - 1].instruction : "";
         const coordinatorPrompt = buildCoordinatorPrompt({ topic, round, rounds, stage, customInstruction });
-        if (emitter) emitter.emit("round-start", { round, stage, coordinatorPrompt });
+        if (emitter) emitter.emit("round-start", { round, stage, coordinatorPrompt, userInput });
 
         const roundRecord = {
           round,
           stage,
           coordinatorPrompt,
+          ...(userInput ? { userInput } : {}),
           messages: []
         };
 
@@ -310,7 +319,7 @@ class DiscussionOrchestrator {
                 peerContext: peerContext.summary ? peerContext : undefined,
                 researchContext: run._researchContext || "",
                 stageInstruction: customInstruction,
-                userInput: run._userInput || ""
+                userInput
               });
 
               const systemPrompt = [
@@ -498,11 +507,11 @@ class DiscussionOrchestrator {
           if (emitter) emitter.emit("round-paused", { round, nextRound: round + 1 });
           setPaused(run.id, round);
 
-          const userInput = await waitForInput();
+          const answer = await waitForInput();
 
           if (isCancelled()) return await endCancelled();
 
-          run._userInput = userInput || "";
+          run._userInput = answer && answer !== SKIPPED_INPUT ? answer : "";
           if (emitter) emitter.emit("round-resumed", { round: round + 1, userInput: run._userInput });
         } else {
           run._userInput = "";
@@ -816,6 +825,7 @@ function serializeTranscript(roundMessages) {
   return roundMessages
     .map((round) => {
       const lines = [`Round ${round.round} (${round.stage})`, `Coordinator: ${round.coordinatorPrompt}`];
+      if (round.userInput) lines.push(`User guidance: ${round.userInput}`);
       for (const msg of round.messages || []) {
         lines.push(`${msg.agentName}: ${msg.content}`);
       }

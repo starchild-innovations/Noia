@@ -18,15 +18,30 @@ function loadSqliteStore(load = () => require("./sqliteStore")) {
   }
 }
 
+// A database file that cannot be opened, most often because SQLITE_PATH names a
+// folder that is not there, is explained in one line.
+function openSqliteStore(dbPath) {
+  const { SqliteStore } = loadSqliteStore();
+  try {
+    return new SqliteStore(dbPath);
+  } catch (error) {
+    const noFolder = /directory does not exist/i.test(error.message);
+    if (!noFolder && error.code !== "SQLITE_CANTOPEN" && error.code !== "SQLITE_NOTADB") throw error;
+    const plain = new Error(noFolder
+      ? `The folder of the SQLite database does not exist: ${path.dirname(path.resolve(dbPath))}. Create it, or correct SQLITE_PATH.`
+      : `The SQLite database ${path.resolve(dbPath)} could not be opened: ${error.message}. Check SQLITE_PATH.`);
+    plain.code = "SQLITE_NOT_OPENED";
+    throw plain;
+  }
+}
+
 function createStore() {
   if (config.storageBackend === "sqlite") {
-    const { SqliteStore } = loadSqliteStore();
-    const dbPath = config.sqlitePath || path.join(config.dataDir, "noia.db");
-    return new SqliteStore(dbPath);
+    return openSqliteStore(config.sqlitePath || path.join(config.dataDir, "noia.db"));
   }
 
   const { FileStore } = require("./fileStore");
   return new FileStore(config.dataDir);
 }
 
-module.exports = { createStore, loadSqliteStore };
+module.exports = { createStore, loadSqliteStore, openSqliteStore };

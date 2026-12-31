@@ -473,3 +473,29 @@ describe("SqliteStore.deleteAgent", () => {
     }
   });
 });
+
+describe("SqliteStore: finding runs, and runs deleted meanwhile", () => {
+  it("finds runs by title, topic or ID among one user's own, and does not write a deleted run again", async () => {
+    const store = createStore();
+    try {
+      for (let i = 0; i < 60; i += 1) {
+        await store.saveRun({ id: `run-${i}`, title: `\u00c9tude ${i}`, topic: i === 3 ? "100% Batteries_x" : "t", userId: i % 2 ? "u1" : "u2", createdAt: new Date(2026, 0, 1, 0, i).toISOString(), metadata: { status: "completed" } });
+      }
+      const find = async (query, more = {}) => { const r = await store.listRuns({ query, ...more }); return [r.total, r.runs.length]; };
+      assert.deepEqual(await find("\u00e9tude"), [60, 50]);
+      assert.deepEqual(await find("\u00e9tude", { userId: "u1" }), [30, 30]);
+      assert.deepEqual(await find("0% bAtteries_"), [1, 1]);
+      assert.deepEqual(await find("RUN-59"), [1, 1]);
+      assert.deepEqual(await find("run-3", { userId: "u2" }), [5, 5]);
+      assert.deepEqual((await store.listRuns({ query: "\u00e9tude", page: 2 })).runs.length, 10);
+
+      const run = await store.loadRun("run-3");
+      assert.equal(await store.saveRun(run, { onlyIfStored: true }), true);
+      await store.deleteRun("run-3");
+      assert.equal(await store.saveRun(run, { onlyIfStored: true }), false);
+      await assert.rejects(store.loadRun("run-3"), /Run not found/);
+    } finally {
+      store.close();
+    }
+  });
+});

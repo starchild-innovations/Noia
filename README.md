@@ -100,10 +100,10 @@ client/                            Svelte 5 frontend (20 components)
 - **Streaming output** - Real-time progress over Server-Sent Events (SSE)
 - **Dual LLM provider** - OpenAI + Anthropic with per-agent model overrides
 - **Web research** - background research from Tavily (when `TAVILY_API_KEY` is set) and optional agent web search through your provider. The pages they bring in are saved with the run and listed in its exports.
-- **Document ingestion** - PDF and text file upload, arXiv paper import (through the API; there is no screen for it yet). A run uses the documents listed in its `settings.documentIds`: the five passages of each that are most related to the topic, or, for one imported without an OpenAI key, its beginning (8,000 characters shared between a run's documents).
+- **Document ingestion** - PDF and text file upload, arXiv paper import (through the API; there is no screen for it yet). A run uses the documents listed in its `settings.documentIds`: the five passages of each that are most related to the topic (a passage is at most 1,000 characters; with ten documents or more, each gets an equal share of 48,000), or, for one imported without an OpenAI key, its beginning (8,000 characters shared between a run's documents).
 - **Agent memory** - Each run adds a few lines to what an agent already remembers. With an OpenAI key, an agent is given the five passages most related to the topic; without one, or while an edit is still being indexed, it gets its whole memory. When a memory grows past 30 sections, the older ones are summarized, after a snapshot is saved.
-- **Interactive mode** - Pause between rounds for user guidance
-- **Run management** - Branch from any round, compare runs side-by-side
+- **Interactive mode** - Pause between rounds for user guidance. What you write goes to the agents in the next round, or to the coordinator when the next round is the final report, and is saved with that round and shown in the exports.
+- **Run management** - Branch from any round but the last, compare runs side-by-side, search all saved runs by title, topic or ID
 - **Evaluation** - Claim extraction, argument graph visualization, consensus metrics. A score that could not be worked out reads "not measured", with the reason when a model call failed or was cut off. The scores use at most 50 claims; when a discussion has more, they are taken evenly from all rounds and the page says how many were used.
 - **Export** - Markdown and HTML report export
 - **Cost tracking** - Token counting and cost estimates for the model calls in a run that return text (debate, summaries, title, memory updates and evaluation), for the OpenAI and Anthropic models it supports. A call that fails or comes back with no text is not counted, though the provider may bill it. An evaluation re-run through `POST /api/runs/:runId/evaluate` is added to the run's tokens too. An agent or coordinator with its own model setting is costed at that model's price; a model with no price on record is named in the cost line as not priced (for example "~$0.22 + gpt-5 tokens not priced") rather than counted at $0. Provider web-search fees, OpenAI embedding calls (memory recall and document search) and occasional automatic memory pruning are not included. Prompt-cache prices and OpenAI's higher rate for prompts over 272,000 tokens are not applied. The estimate shown before a run does not count a model's thinking, which is billed as output.
@@ -129,6 +129,8 @@ Default is 4 rounds (configurable 2-8):
 - Rounds 3..N-1: Convergence
 - Round N: Final synthesis by coordinator
 
+With custom stages, give one per round. The last must be named `final-synthesis`, because the final report is written there; other names are refused.
+
 ## Final Report Structure
 
 1. Topic
@@ -152,11 +154,11 @@ Default is 4 rounds (configurable 2-8):
 | DELETE | `/api/discussions/:runId` | Cancel running discussion. The model call in progress is stopped and the run ends as `cancelled`; tokens already used still count. A run that has already finished answers 409. |
 | GET | `/api/discussions/:runId/stream` | SSE event stream |
 | POST | `/api/discussions/:runId/input` | Provide input during pause |
-| GET | `/api/runs` | List runs (paginated) |
+| GET | `/api/runs` | List runs, newest first: `page`, `limit` (50, at most 200), and `q` to search the title, topic and ID of all of them |
 | GET | `/api/runs/:runId` | Load run with cost |
 | DELETE | `/api/runs/:runId` | Delete run |
 | GET | `/api/runs/compare?a=X&b=Y` | Compare two runs |
-| POST | `/api/runs/:runId/branch` | Branch from round. The branch keeps the run's custom stages (runs made before stages were saved with them continue with the default ones). |
+| POST | `/api/runs/:runId/branch` | Branch from a round before the last. The branch keeps the run's custom stages (runs made before stages were saved with them continue with the default ones). |
 | GET | `/api/runs/:runId/export/md` | Export Markdown |
 | GET | `/api/runs/:runId/export/html` | Export HTML |
 | GET/POST/DELETE | `/api/runs/:runId/annotations` | Annotation CRUD |
@@ -178,7 +180,7 @@ Default is 4 rounds (configurable 2-8):
 | POST | `/api/documents/arxiv` | Import arXiv paper (PDFs up to 50MB, downloaded within 30 seconds) |
 | GET | `/api/documents` | List documents (ownership-scoped) |
 | GET/DELETE | `/api/documents/:id` | Document management (ownership-scoped) |
-| GET | `/api/cost/estimate` | Cost estimation |
+| GET | `/api/cost/estimate` | Cost estimation: `topicLength`, `rounds` (2-8), `agentCount` and `model`, all optional |
 | GET | `/api/usage` | Aggregated usage dashboard data |
 | POST | `/api/users` | Create a user and its API key (admin) |
 | DELETE | `/api/users/:userId` | Delete a user and revoke its key (admin). An unknown ID answers 404. |
@@ -264,7 +266,7 @@ To report a security problem, follow the [security policy](https://github.com/st
 
 **File (default):** JSON files in `data/` directory. Good for development and small deployments.
 
-**SQLite:** Set `STORAGE_BACKEND=sqlite`. Its driver (better-sqlite3, installed when it can be) supports Node.js up to 25. WAL mode enabled. Better for concurrent access and 1000+ runs. A new database starts with the built-in agents from `data/agents`; from then on, agents live in the database.
+**SQLite:** Set `STORAGE_BACKEND=sqlite`. The database is `data/noia.db`, or the file named in `SQLITE_PATH`, whose folder must exist. Its driver (better-sqlite3, installed when it can be) supports Node.js up to 25. WAL mode enabled. Better for concurrent access and 1000+ runs. A new database starts with the built-in agents from `data/agents`; from then on, agents live in the database.
 
 To bring existing data along, stop Noia and copy it into the database:
 

@@ -15,6 +15,8 @@ const PRICING = {
   "o3-mini": { input: 1.10, output: 4.40 },
   "o4-mini": { input: 1.10, output: 4.40 },
   // Anthropic
+  "claude-opus-5-6": { input: 4.00, output: 20.00 },
+  "claude-sonnet-5-6": { input: 2.00, output: 10.00 },
   "claude-opus-5-5": { input: 4.00, output: 20.00 },
   "claude-sonnet-5-5": { input: 2.00, output: 10.00 },
   // Haiku 5.5: prompts up to 100K tokens; longer ones in LONG_PROMPT_PRICING.

@@ -20,6 +20,9 @@ export const sseResearchSources = writable([]);
 // Collections
 export const agents = writable([]);
 export const historyRuns = writable([]);
+// How many saved runs match the filter, and the filter's text (client/lib/history.js).
+export const historyTotal = writable(0);
+export const historyQuery = writable("");
 export const templates = writable([]);
 
 // Comparison

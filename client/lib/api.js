@@ -14,7 +14,7 @@ export async function fetchJson(url, options = {}) {
 
 export const api = {
   // Runs
-  getRuns: (page = 1, limit = 50) => fetchJson(`/api/runs?page=${page}&limit=${limit}`),
+  getRuns: (page = 1, limit = 50, q = "") => fetchJson(`/api/runs?page=${page}&limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ""}`),
   getRun: (id) => fetchJson(`/api/runs/${encodeURIComponent(id)}`),
   deleteRun: (id) => fetchJson(`/api/runs/${encodeURIComponent(id)}`, { method: "DELETE" }),
   compareRuns: (a, b) => fetchJson(`/api/runs/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`),

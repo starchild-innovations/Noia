@@ -16,13 +16,13 @@ const { requestIdMiddleware } = require("./src/middleware/requestId");
 const { retiredModelWarning } = require("./src/services/retiredModels");
 const { oldPageWarning } = require("./src/utils/pageBuild");
 
-// Loading the routes opens the storage. A missing SQLite driver is explained in one
-// line instead of a stack trace.
+// Loading the routes opens the storage. A missing SQLite driver, or a database that
+// cannot be opened, is explained in one line instead of a stack trace.
 function loadApiRouter() {
   try {
     return require("./src/routes/api");
   } catch (error) {
-    if (error.code !== "SQLITE_DRIVER_MISSING" || require.main !== module) throw error;
+    if (!["SQLITE_DRIVER_MISSING", "SQLITE_NOT_OPENED"].includes(error.code) || require.main !== module) throw error;
     console.error(error.message);
     process.exit(1);
   }

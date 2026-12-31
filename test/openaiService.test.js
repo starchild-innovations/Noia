@@ -264,3 +264,27 @@ describe("OpenAI calls: failure reason, stream timeout, cancel", () => {
     assert.equal(calls, 1);
   });
 });
+
+describe("A request the model declines", () => {
+  const refusal = { id: "r", output: [{ type: "message", content: [{ type: "refusal", refusal: "I can't help with that." }] }], output_text: "", usage: null };
+
+  it("fails once, with a plain message, streamed or not", async () => {
+    const seen = [];
+    const service = serviceWith({ retries: 2 }, seen);
+    let streamEnd = { ...refusal };
+    service.client.responses.create = async (body) => {
+      seen.push(body);
+      if (!body.stream) return { status: "completed", ...refusal };
+      return (async function* () {
+        yield { type: "response.refusal.delta", delta: "I can't" };
+        yield { type: "response.completed", response: streamEnd };
+      })();
+    };
+    const declined = (err) => err.noRetry === true && err.statusCode === 422 && err.message === "The model declined this request. Try rewording the topic.";
+    await assert.rejects(service.generate({ systemPrompt: "s", userPrompt: "u" }), declined);
+    await assert.rejects(service.generateStream({ systemPrompt: "s", userPrompt: "u" }), declined);
+    streamEnd = { output: [], usage: null }; // the refusal only in the stream's own events
+    await assert.rejects(service.generateStream({ systemPrompt: "s", userPrompt: "u" }), declined);
+    assert.equal(seen.length, 3);
+  });
+});

@@ -57,7 +57,7 @@
               rows="4"
               placeholder='[{"name":"brainstorm","instruction":"Generate wild ideas"},{"name":"critique","instruction":"Find flaws"},{"name":"final-synthesis"}]'
             ></textarea>
-            <p class="stages-hint">JSON array with one entry per round. Each: <code>{"name":"...","instruction":"..."}</code></p>
+            <p class="stages-hint">JSON array with one entry per round. Each: <code>{"name":"...","instruction":"..."}</code>. The last must be named <code>final-synthesis</code>: the final report is written there.</p>
           </details>
 
           <div id="costEstimate" class="cost-estimate hidden">
@@ -182,6 +182,7 @@
           <h3></h3>
           <button class="branch-btn" type="button" title="Branch from this round">Branch</button>
           <p class="coordinator-line"></p>
+          <p class="user-guidance hidden"></p>
         </header>
         <div class="messages"></div>
       </section>

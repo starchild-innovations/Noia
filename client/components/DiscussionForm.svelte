@@ -18,10 +18,15 @@
 
   $: formLocked = $activeRunId !== null;
 
+  let estimateAsked = 0;
+
   async function updateCostEstimate() {
-    if (!topic.trim()) { estimatedCost = ""; return; }
+    const mine = ++estimateAsked;
+    // No figure for a number of rounds a discussion cannot have.
+    if (!topic.trim() || !Number.isInteger(rounds) || rounds < 2 || rounds > 8) { estimatedCost = ""; return; }
     try {
       const data = await api.getCostEstimate({ topicLength: topic.length, rounds });
+      if (mine !== estimateAsked) return; // typed on since: a later answer decides
       if (data.estimate && data.estimate.estimatedCost > 0) {
         estimatedCost = formatCost(data.estimate.estimatedCost);
       } else {
@@ -123,7 +128,7 @@
     <summary>Custom Stages (optional)</summary>
     <textarea rows="4" bind:value={stagesRaw}
       placeholder='[{"{"}name":"brainstorm","instruction":"Generate wild ideas"{"}"},{"{"}name":"critique","instruction":"Find flaws"{"}"},{"{"}name":"final-synthesis"{"}"}]'></textarea>
-    <p class="stages-hint">JSON array with one entry per round. Each: <code>{`{"name":"...","instruction":"..."}`}</code></p>
+    <p class="stages-hint">JSON array with one entry per round. Each: <code>{`{"name":"...","instruction":"..."}`}</code>. The last must be named <code>final-synthesis</code>: the final report is written there.</p>
   </details>
 
   {#if estimatedCost}

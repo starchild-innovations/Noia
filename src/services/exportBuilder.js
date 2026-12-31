@@ -33,6 +33,10 @@ function buildMarkdownExport(run) {
     if (round.coordinatorPrompt) {
       lines.push(`> Coordinator: ${round.coordinatorPrompt}`);
     }
+    if (round.userInput) {
+      if (round.coordinatorPrompt) lines.push(">");
+      lines.push(...`User guidance: ${round.userInput}`.split(/\r?\n/).map((line) => `> ${line}`));
+    }
     lines.push("");
 
     for (const msg of round.messages || []) {
@@ -99,6 +103,7 @@ function buildHtmlExport(run) {
       return `<section class="round">
         <h3>Round ${round.round}: ${escHtml(round.stage)}</h3>
         ${round.coordinatorPrompt ? `<p class="coord">Coordinator: ${escHtml(round.coordinatorPrompt)}</p>` : ""}
+        ${round.userInput ? `<p class="coord guidance">User guidance: ${escHtml(round.userInput)}</p>` : ""}
         ${msgs}
       </section>`;
     })
@@ -129,6 +134,7 @@ function buildHtmlExport(run) {
   .round { border: 1px solid #d6dde3; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
   .round h3 { margin: 0 0 6px; }
   .coord { color: #5a6772; font-size: 0.88rem; margin: 0 0 10px; }
+  .guidance { color: #172026; white-space: pre-wrap; }
   .msg { border-left: 4px solid #6b7280; padding: 8px 12px; margin-bottom: 8px; background: #f8fafc; border-radius: 4px; }
   .msg h4 { margin: 0 0 4px; }
   .msg pre, .report { white-space: pre-wrap; font-size: 0.88rem; line-height: 1.4; margin: 0; }

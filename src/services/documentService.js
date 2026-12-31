@@ -7,6 +7,17 @@ const { logger } = require("../utils/logger");
 const ARXIV_TIMEOUT_MS = 30_000;
 const ARXIV_MAX_BYTES = 50 * 1024 * 1024;
 
+// The longest passage a document is split into, and how many are sent for
+// embedding in one request.
+const PASSAGE_CHARS = 1000;
+const EMBED_BATCH = 100;
+const PASSAGES_PER_DOCUMENT = 5;
+// The most a prompt gets from one document, and from all documents of a run. Five
+// whole passages fit for up to nine documents. A document stored by v0.1.24 or
+// earlier can hold a passage as long as the whole file; it is cut to fit.
+const DOCUMENT_PROMPT_CHARS = 8000;
+const RUN_PROMPT_CHARS = 48_000;
+
 function arxivFetchError(err) {
   if (err && (err.name === "TimeoutError" || err.name === "AbortError")) {
     return new AppError(`arXiv did not send the paper within ${ARXIV_TIMEOUT_MS / 1000} seconds; try again later`, 504);
@@ -39,6 +50,54 @@ async function readCapped(response, maxBytes) {
     throw arxivFetchError(err);
   }
   return Buffer.concat(chunks);
+}
+
+// Where a piece of `text` that starts at `from` and may be `max` long should end:
+// after a sentence or a line, else between two words, else (text without spaces) at `max`.
+function cutPoint(text, from, max) {
+  const window = text.slice(from, from + max + 1);
+  const least = Math.floor(max / 2);
+  let cut = -1;
+  for (const match of window.matchAll(/[.!?](?=\s)|\n/g)) {
+    const end = match[0] === "\n" ? match.index : match.index + 1;
+    if (end >= least && end <= max) cut = end;
+  }
+  for (let i = max; cut < 0 && i >= least; i -= 1) {
+    if (/\s/.test(window[i])) cut = i;
+  }
+  if (cut < 0) cut = /[\uD800-\uDBFF]/.test(window[max - 1]) ? max - 1 : max; // not between the halves of one character
+  return from + Math.max(cut, 1);
+}
+
+// A paragraph as pieces of at most `max` characters.
+function splitParagraph(text, max) {
+  const pieces = [];
+  let at = 0;
+  while (text.length - at > max) {
+    const left = text.length - at;
+    // The last two pieces share what is left, so that no scrap remains at the end.
+    const end = cutPoint(text, at, left < max * 1.5 ? Math.ceil(left / 2) : max);
+    pieces.push(text.slice(at, end).trim());
+    at = end;
+  }
+  pieces.push(text.slice(at).trim());
+  return pieces.filter(Boolean);
+}
+
+// As many of the passages, best first, as fit in `room` characters. One that does
+// not fit is cut, and nothing follows it.
+function fitPassages(passages, room) {
+  const parts = [];
+  let left = room;
+  for (const passage of passages) {
+    if (passage.length > left) {
+      if (left >= 100) parts.push(passage.slice(0, cutPoint(passage, 0, left)).trim());
+      break;
+    }
+    parts.push(passage);
+    left -= passage.length + 2;
+  }
+  return parts.join("\n\n");
 }
 
 class DocumentService {
@@ -192,8 +251,9 @@ class DocumentService {
           // Vector search within document chunks
           try {
             const queryEmbedding = await this.embeddingService.embed(query, { signal });
-            const relevant = this.embeddingService.searchSimilar(queryEmbedding, searchable, 5);
-            text = relevant.map((r) => r.text).join("\n\n");
+            const relevant = this.embeddingService.searchSimilar(queryEmbedding, searchable, PASSAGES_PER_DOCUMENT);
+            const room = Math.min(DOCUMENT_PROMPT_CHARS, Math.floor(RUN_PROMPT_CHARS / docIds.length));
+            text = fitPassages(relevant.map((r) => r.text), room);
           } catch { /* the start of the text is used below */ }
         }
         // No search (no OpenAI key, or the call failed): the start of the document,
@@ -228,13 +288,15 @@ class DocumentService {
     }
   }
 
-  async _chunkAndEmbed(text, chunkSize = 1000) {
+  async _chunkAndEmbed(text, chunkSize = PASSAGE_CHARS) {
     const chunks = [];
-    const paragraphs = text.split(/\n\n+/);
+    // Windows files end their lines with \r\n, and a blank line may hold spaces.
+    const paragraphs = text.replace(/\r\n?/g, "\n").split(/\n(?:[ \t]*\n)+/)
+      .flatMap((para) => splitParagraph(para, chunkSize));
     let current = "";
 
     for (const para of paragraphs) {
-      if (current.length + para.length > chunkSize && current.length > 0) {
+      if (current.length + 2 + para.length > chunkSize && current.length > 0) {
         chunks.push(current.trim());
         current = para;
       } else {
@@ -247,15 +309,27 @@ class DocumentService {
     const meaningful = chunks.filter((c) => c.length > 50);
 
     const embedded = [];
-    for (const chunk of meaningful) {
-      try {
-        const embedding = await this.embeddingService.embed(chunk);
-        embedded.push({ text: chunk, embedding });
-      } catch {
-        embedded.push({ text: chunk, embedding: [] });
-      }
+    for (let i = 0; i < meaningful.length; i += EMBED_BATCH) {
+      const batch = meaningful.slice(i, i + EMBED_BATCH);
+      const embeddings = await this._embedPassages(batch);
+      batch.forEach((chunk, n) => embedded.push({ text: chunk, embedding: embeddings[n] || [] }));
     }
     return embedded;
+  }
+
+  // One request for many passages. A failed one is tried once more; after that
+  // these passages are kept without an embedding, so a search does not find them.
+  async _embedPassages(texts) {
+    try {
+      return await this.embeddingService.embedBatch(texts);
+    } catch {
+      try {
+        return await this.embeddingService.embedBatch(texts);
+      } catch (error) {
+        logger.warn("Some passages of a document could not be embedded", { passages: texts.length, error: error.message });
+        return [];
+      }
+    }
   }
 }
 

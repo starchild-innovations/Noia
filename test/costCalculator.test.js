@@ -374,3 +374,15 @@ describe("A model whose name only starts like a listed one", () => {
     assert.deepEqual(page.clientUnpricedModels("o3-pro", usage), ["o3-pro"]);
   });
 });
+
+describe("Claude Opus 5.6 and Sonnet 5.6", () => {
+  it("have their price on the server and on both pages", async () => {
+    const page = await import("../client/lib/costs.js");
+    const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "../public/app.js"), "utf8");
+    for (const [model, input, output] of [["claude-opus-5-6", 4, 20], ["claude-sonnet-5-6", 2, 10]]) {
+      assert.deepEqual(getModelPricing(model), { input, output });
+      assert.deepEqual(page.PRICING[model], { input, output });
+      assert.ok(app.includes(`"${model}": { input: ${input}.00, output: ${output}.00 }`), model);
+    }
+  });
+});

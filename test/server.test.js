@@ -369,6 +369,8 @@ describe("Server", () => {
       assert.equal(typo.status, 404);
       assert.equal(typo.body.error, "User not found. No key was revoked.");
 
+      const notText = await call("POST", "/api/users", { name: 5 }, admin);
+      assert.deepEqual([notText.status, notText.body.error], [400, "User name must be text."]);
       const gone = (await call("POST", "/api/users", { name: "Gone" }, admin)).body.user;
       const key = { "x-api-key": gone.apiKey };
       assert.equal((await call("GET", "/api/runs", undefined, key)).status, 200);

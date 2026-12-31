@@ -53,4 +53,32 @@ describe("startup checks", () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  it("a SQLITE_PATH that cannot be opened stops with one plain line, in the migration too", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "noia-nofolder-"));
+    const run = (script, dbPath) => spawnSync(process.execPath, [script], {
+      cwd: path.join(__dirname, ".."),
+      encoding: "utf8",
+      timeout: 30000,
+      env: { ...process.env, STORAGE_BACKEND: "sqlite", SQLITE_PATH: dbPath, OPENAI_API_KEY: "test", LLM_PROVIDER: "openai", PORT: "3934" }
+    });
+    try {
+      const missing = path.join(tmp, "nowhere", "n.db");
+      for (const script of ["server.js", "scripts/migrate-to-sqlite.js"]) {
+        const out = run(script, missing);
+        assert.equal(out.status, 1, out.stderr);
+        assert.ok(out.stderr.includes(`The folder of the SQLite database does not exist: ${path.join(tmp, "nowhere")}. Create it, or correct SQLITE_PATH.`), out.stderr);
+        assert.doesNotMatch(out.stderr, /\n\s+at /);
+      }
+      assert.ok(!fs.existsSync(path.join(tmp, "nowhere")));
+      const notADatabase = path.join(tmp, "notes.txt");
+      fs.writeFileSync(notADatabase, "just some notes, not a database file at all ".repeat(40));
+      const out = run("server.js", notADatabase);
+      assert.equal(out.status, 1);
+      assert.match(out.stderr, /could not be opened: file is not a database\. Check SQLITE_PATH\./);
+      assert.doesNotMatch(out.stderr, /\n\s+at /);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

@@ -39,8 +39,7 @@ async function readTextIfThere(filePath) {
 }
 
 async function migrate({ dataDir = config.dataDir, dbPath = config.sqlitePath || path.join(config.dataDir, "noia.db"), log = console.log } = {}) {
-  const { SqliteStore } = require("../src/storage").loadSqliteStore();
-  const store = new SqliteStore(dbPath);
+  const store = require("../src/storage").openSqliteStore(dbPath);
   const { db } = store;
   const counts = { runs: 0, notes: 0, agents: 0, sessions: 0, snapshots: 0, templates: 0, users: 0, documents: 0 };
   const skipped = []; // files that could not be copied, with the reason

@@ -247,4 +247,49 @@ describe("DiscussionOrchestrator", () => {
     assert.ok(run.metadata.tokenUsage.input_tokens > 0);
     assert.ok(run.metadata.tokenUsage.output_tokens > 0);
   });
+
+  describe("guidance written in a pause", () => {
+    const { buildMarkdownExport, buildHtmlExport } = require("../src/services/exportBuilder");
+
+    async function guided(rounds, answers) {
+      const llm = new MockLLMService();
+      const orchestrator = new DiscussionOrchestrator({ store: new MockStore(), openaiService: llm, defaultModel: "test-model" });
+      const emitter = new EventEmitter();
+      const resumed = [];
+      const started = [];
+      emitter.on("round-resumed", (d) => resumed.push(d));
+      emitter.on("round-start", (d) => started.push(d));
+      const left = [...answers];
+      const run = await orchestrator.runDiscussion({
+        topic: "t", title: "T", rounds, settings: { interactive: true, streaming: false }, emitter, waitForInput: async () => left.shift()
+      });
+      const final = llm.calls.find((c) => c.userPrompt.includes("Create a final synthesis")).userPrompt;
+      const inRound = (n) => llm.calls.filter((c) => c.userPrompt.includes(`Round: ${n}\n`)).map((c) => c.userPrompt);
+      return { run, final, inRound, resumed, started };
+    }
+
+    it("reaches the final report when that is what comes next, and is saved and exported", async () => {
+      const { run, final, started } = await guided(2, ["Focus on cost.\nAnd on <safety>."]);
+      assert.match(final, /User guidance for this final report:\n\nFocus on cost\.\nAnd on <safety>\./);
+      assert.equal(run.roundMessages[1].userInput, "Focus on cost.\nAnd on <safety>.");
+      assert.equal(started[1].userInput, "Focus on cost.\nAnd on <safety>.");
+      assert.match(buildMarkdownExport(run), /> User guidance: Focus on cost\.\n> And on <safety>\.\n/);
+      assert.match(buildHtmlExport(run), /User guidance: Focus on cost\.\nAnd on &lt;safety&gt;\.<\/p>/);
+    });
+
+    it("goes to the round it was written for only; the report sees all of it in the transcript", async () => {
+      const { run, final, inRound } = await guided(3, ["First note.", "Last note."]);
+      assert.ok(inRound(2).length === 3 && inRound(2).every((p) => p.includes("User guidance for this round:\n\nFirst note.")));
+      assert.deepEqual(run.roundMessages.map((r) => r.userInput), [undefined, "First note.", "Last note."]);
+      assert.match(final, /User guidance: First note\./);
+      assert.match(final, /User guidance for this final report:\n\nLast note\./);
+    });
+
+    it("Skip is not guidance", async () => {
+      const { run, final, resumed } = await guided(2, ["(No additional user input)"]);
+      assert.doesNotMatch(final, /User guidance|No additional user input/);
+      assert.equal(resumed[0].userInput, "");
+      assert.equal("userInput" in run.roundMessages[1], false);
+    });
+  });
 });

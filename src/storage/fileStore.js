@@ -133,8 +133,13 @@ class FileStore {
     return record;
   }
 
-  async saveRun(run) {
+  /**
+   * With `onlyIfStored`, a run that is no longer there (it was deleted) is not
+   * written again. Resolves to false then, otherwise to true.
+   */
+  async saveRun(run, { onlyIfStored = false } = {}) {
     return this._withLock(`run:${run.id}`, async () => {
+      if (onlyIfStored && !(await this.readText(this.runPath(run.id)))) return false;
       run.updatedAt = new Date().toISOString();
       const meta = {
         id: run.id,
@@ -158,6 +163,7 @@ class FileStore {
         this.writeJson(this.runMetaPath(run.id), meta)
       ]);
       this._runIndexDirty = true;
+      return true;
     });
   }
 
@@ -169,13 +175,16 @@ class FileStore {
     return run;
   }
 
-  async listRuns({ page = 1, limit = 50, userId } = {}) {
-    if (!this._runIndexDirty && this._runIndexCache) {
-      const filtered = userId ? this._runIndexCache.filter((r) => r.userId === userId) : this._runIndexCache;
+  /** Newest first. `query` keeps the runs with that text in their title, topic or ID. */
+  async listRuns({ page = 1, limit = 50, userId, query = "" } = {}) {
+    const wanted = query.toLowerCase();
+    const onePage = (all) => {
+      const filtered = all.filter((r) => (!userId || r.userId === userId)
+        && (!wanted || [r.title, r.topic, r.id].some((text) => String(text || "").toLowerCase().includes(wanted))));
       const start = (page - 1) * limit;
-      const paged = filtered.slice(start, start + limit);
-      return { runs: paged, total: filtered.length, page, limit };
-    }
+      return { runs: filtered.slice(start, start + limit), total: filtered.length, page, limit };
+    };
+    if (!this._runIndexDirty && this._runIndexCache) return onePage(this._runIndexCache);
 
     const entries = await fs.readdir(this.runsDir, { withFileTypes: true });
     const runs = [];
@@ -194,11 +203,7 @@ class FileStore {
     runs.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     this._runIndexCache = runs;
     this._runIndexDirty = false;
-
-    const filtered = userId ? runs.filter((r) => r.userId === userId) : runs;
-    const start = (page - 1) * limit;
-    const paged = filtered.slice(start, start + limit);
-    return { runs: paged, total: filtered.length, page, limit };
+    return onePage(runs);
   }
 
   agentPath(agentId, fileName) {
@@ -334,8 +339,11 @@ class FileStore {
   }
 
   async deleteRun(runId) {
-    await fs.unlink(this.runPath(runId)).catch(() => {});
-    await fs.unlink(this.runMetaPath(runId)).catch(() => {});
+    // Not while the run is being saved: half of it would be left behind.
+    await this._withLock(`run:${runId}`, async () => {
+      await fs.unlink(this.runPath(runId)).catch(() => {});
+      await fs.unlink(this.runMetaPath(runId)).catch(() => {});
+    });
     await fs.unlink(path.join(this.exportsDir, `${runId}.md`)).catch(() => {});
     await this.deleteAnnotationsForRun(runId);
 

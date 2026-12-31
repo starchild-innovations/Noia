@@ -1,13 +1,16 @@
 <script>
-  import { activeRunId, currentRun, currentModel, historyRuns, liveTokens, liveModelUsage, liveTitle, statusText } from "../stores.js";
+  import { activeRunId, currentRun, currentModel, liveTokens, liveModelUsage, liveTitle, statusText } from "../stores.js";
   import { rememberMyRun } from "../lib/runSession.js";
   import { api } from "../lib/api.js";
+  import { loadHistory } from "../lib/history.js";
   import { connectSSE, showSavedPart } from "../lib/sse.js";
   import { addToast } from "../lib/toastManager.js";
   import MessageCard from "./MessageCard.svelte";
 
   export let round;
   export let runId;
+  // Nothing follows the last round, so there is nothing to branch into.
+  export let isLast = false;
 
   async function branch() {
     if ($activeRunId) { addToast("Cannot branch while a discussion is running.", "error"); return; }
@@ -27,8 +30,7 @@
       connectSSE(response.runId);
       showSavedPart(response.runId);
       addToast(`Branched from round ${round.round}. New run started.`);
-      const data = await api.getRuns();
-      $historyRuns = data.runs || [];
+      await loadHistory();
     } catch (error) {
       addToast(error.message || "Branch failed.", "error");
     }
@@ -38,10 +40,15 @@
 <section class="round-card">
   <header>
     <h3>Round {round.round}: {round.stage}</h3>
-    <button class="branch-btn" type="button" title="Branch from this round"
-      on:click={branch} disabled={!!$activeRunId}>Branch</button>
+    {#if !isLast}
+      <button class="branch-btn" type="button" title="Branch from this round"
+        on:click={branch} disabled={!!$activeRunId}>Branch</button>
+    {/if}
     {#if round.coordinatorPrompt}
       <p class="coordinator-line">Coordinator: {round.coordinatorPrompt}</p>
+    {/if}
+    {#if round.userInput}
+      <p class="user-guidance">User guidance: {round.userInput}</p>
     {/if}
   </header>
   <div class="messages">

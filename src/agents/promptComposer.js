@@ -92,7 +92,7 @@ function composeScientistPrompt({ agentId, topic, roundNumber, stage, peerMessag
   return parts.join("\n\n");
 }
 
-function composeCoordinatorFinalPrompt({ topic, discussionText, isMedicalTopic, researchContext = "" }) {
+function composeCoordinatorFinalPrompt({ topic, discussionText, isMedicalTopic, researchContext = "", userInput = "" }) {
   const medicalInstruction = isMedicalTopic
     ? "Topic appears medical/health-related. Section 10 must explicitly say this is not medical advice."
     : "Section 10 should still include a research-only disclaimer.";
@@ -120,6 +120,10 @@ function composeCoordinatorFinalPrompt({ topic, discussionText, isMedicalTopic, 
   }
 
   parts.push("Discussion transcript:", discussionText);
+
+  if (userInput) {
+    parts.push("User guidance for this final report:", userInput);
+  }
 
   return parts.join("\n\n");
 }

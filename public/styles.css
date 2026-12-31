@@ -188,6 +188,19 @@ button:disabled {
   font-size: 0.88rem;
 }
 
+.user-guidance {
+  margin-top: 4px;
+  font-size: 0.88rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.history-more {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
 .messages {
   display: grid;
   grid-template-columns: 1fr;

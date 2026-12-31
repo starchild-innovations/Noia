@@ -13,6 +13,8 @@ export const PRICING = {
   "o3": { input: 2.00, output: 8.00 },
   "o3-mini": { input: 1.10, output: 4.40 },
   "o4-mini": { input: 1.10, output: 4.40 },
+  "claude-opus-5-6": { input: 4.00, output: 20.00 },
+  "claude-sonnet-5-6": { input: 2.00, output: 10.00 },
   "claude-opus-5-5": { input: 4.00, output: 20.00 },
   "claude-sonnet-5-5": { input: 2.00, output: 10.00 },
   // Haiku 5.5: prompts up to 100K tokens; above that $0.50 / $2.50.

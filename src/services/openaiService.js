@@ -66,6 +66,19 @@ function assertNotFailed(response) {
   throw Object.assign(new Error(reason), { code: detail.code });
 }
 
+// The model can decline a request: its reply then holds a refusal and no text.
+// Asking again gives the same answer and bills each try, so fail once with a plain
+// message, as AnthropicService does.
+function assertNotRefused(response, refusedInStream = false) {
+  const out = response && Array.isArray(response.output) ? response.output : [];
+  const refused = refusedInStream
+    || out.some((item) => Array.isArray(item.content) && item.content.some((block) => block.type === "refusal"));
+  if (!refused) return;
+  const err = new AppError("The model declined this request. Try rewording the topic.", 422);
+  err.noRetry = true;
+  throw err;
+}
+
 function noTextError(cutOff, fallback) {
   return new Error(cutOff ? `${cutOff} before any text was written` : fallback);
 }
@@ -156,6 +169,7 @@ class OpenAIService {
           return { text: content, usage, sources, cutOff, model };
         }
 
+        assertNotRefused(response);
         throw noTextError(cutOff, "OpenAI response did not include output text.");
       } catch (error) {
         timeout.clear();
@@ -213,6 +227,7 @@ class OpenAIService {
         let fullText = "";
         let usage = null;
         let finalResponse = null;
+        let refused = false;
 
         for await (const event of stream) {
           timeout.touch(); // every event counts as progress
@@ -220,6 +235,8 @@ class OpenAIService {
             fullText += event.delta;
             sentText = true;
             if (onToken) onToken(event.delta);
+          } else if (event.type === "response.refusal.delta" || event.type === "response.refusal.done") {
+            refused = true;
           } else if (event.type === "response.completed" || event.type === "response.incomplete") {
             // "incomplete" is a reply cut off part-way: its usage and sources count too.
             finalResponse = { status: event.type.slice("response.".length), ...event.response };
@@ -244,6 +261,7 @@ class OpenAIService {
 
         const cutOff = openaiCutOff(finalResponse);
         if (!fullText.trim()) {
+          assertNotRefused(finalResponse, refused);
           throw noTextError(cutOff, "OpenAI stream did not produce output text.");
         }
 

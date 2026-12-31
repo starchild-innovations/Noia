@@ -7,6 +7,8 @@ class SqliteStore {
     this.db = new Database(dbPath);
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("foreign_keys = ON");
+    // SQLite's own lower() knows only the letters A to Z.
+    this.db.function("lower_text", { deterministic: true }, (text) => String(text || "").toLowerCase());
     this._initSchema();
   }
 
@@ -126,7 +128,12 @@ class SqliteStore {
     return record;
   }
 
-  async saveRun(run) {
+  /**
+   * With `onlyIfStored`, a run that is no longer there (it was deleted) is not
+   * written again. Resolves to false then, otherwise to true.
+   */
+  async saveRun(run, { onlyIfStored = false } = {}) {
+    if (onlyIfStored && !this.db.prepare("SELECT 1 FROM runs WHERE id = ?").get(run.id)) return false;
     run.updatedAt = new Date().toISOString();
     const status = run.metadata?.status || "unknown";
     const branchedFrom = run.branchedFrom ? JSON.stringify(run.branchedFrom) : null;
@@ -139,6 +146,7 @@ class SqliteStore {
       run.userId || null, branchedFrom,
       run.createdAt, run.updatedAt, JSON.stringify(run)
     );
+    return true;
   }
 
   async loadRun(runId) {
@@ -147,12 +155,23 @@ class SqliteStore {
     return JSON.parse(row.data);
   }
 
-  async listRuns({ page = 1, limit = 50, userId } = {}) {
-    const whereClause = userId ? " WHERE user_id = ?" : "";
-    const countParams = userId ? [userId] : [];
+  /** Newest first. `query` keeps the runs with that text in their title, topic or ID. */
+  async listRuns({ page = 1, limit = 50, userId, query = "" } = {}) {
+    const wanted = query.toLowerCase();
+    const conditions = [];
+    const countParams = [];
+    if (userId) {
+      conditions.push("user_id = ?");
+      countParams.push(userId);
+    }
+    if (wanted) {
+      conditions.push("(instr(lower_text(title), ?) > 0 OR instr(lower_text(topic), ?) > 0 OR instr(lower_text(id), ?) > 0)");
+      countParams.push(wanted, wanted, wanted);
+    }
+    const whereClause = conditions.length > 0 ? ` WHERE ${conditions.join(" AND ")}` : "";
     const total = this.db.prepare(`SELECT COUNT(*) as cnt FROM runs${whereClause}`).get(...countParams).cnt;
     const offset = (page - 1) * limit;
-    const queryParams = userId ? [userId, limit, offset] : [limit, offset];
+    const queryParams = [...countParams, limit, offset];
     const rows = this.db.prepare(
       `SELECT id, title, topic, status, user_id, branched_from, created_at, updated_at, data FROM runs${whereClause} ORDER BY created_at DESC LIMIT ? OFFSET ?`
     ).all(...queryParams);

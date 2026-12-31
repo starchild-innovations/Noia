@@ -1,18 +1,29 @@
 <script>
-  import { historyRuns, currentRun, statusText, compareRunId, compareData } from "../stores.js";
+  import { historyRuns, historyTotal, historyQuery, currentRun, statusText, compareRunId, compareData } from "../stores.js";
   import { api } from "../lib/api.js";
+  import { HISTORY_STEP, loadHistory } from "../lib/history.js";
   import { addToast } from "../lib/toastManager.js";
   import HistoryItem from "./HistoryItem.svelte";
 
   let searchQuery = "";
+  let searchTimer;
 
-  $: filteredRuns = searchQuery
-    ? $historyRuns.filter((r) =>
-        (r.title || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (r.topic || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (r.id || "").toLowerCase().includes(searchQuery.toLowerCase())
-      )
-    : $historyRuns;
+  async function showRuns(count) {
+    try {
+      await loadHistory(count);
+    } catch (error) {
+      addToast(error.message || "Could not load the session history.", "error");
+    }
+  }
+
+  // The server searches every saved run, once the typing pauses.
+  function onSearch() {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      $historyQuery = searchQuery.trim();
+      showRuns(HISTORY_STEP);
+    }, 250);
+  }
 
   async function loadRun(runId) {
     $statusText = "Loading Run";
@@ -32,8 +43,7 @@
     try {
       await api.deleteRun(runId);
       addToast("Run deleted.");
-      const data = await api.getRuns();
-      $historyRuns = data.runs || [];
+      await loadHistory();
     } catch (error) {
       addToast(error.message || "Delete failed.", "error");
     }
@@ -63,15 +73,21 @@
 </script>
 
 <h2>Session History</h2>
-<input type="search" class="history-search" placeholder="Filter runs..." bind:value={searchQuery}
+<input type="search" class="history-search" placeholder="Filter runs..." bind:value={searchQuery} on:input={onSearch}
   aria-label="Filter session history" />
 <div class="history-list" role="list">
-  {#each filteredRuns as run (run.id)}
+  {#each $historyRuns as run (run.id)}
     <HistoryItem {run} compareRunId={$compareRunId}
       on:load={() => loadRun(run.id)}
       on:delete={() => deleteRun(run.id)}
       on:compare={() => onCompare(run.id)} />
   {:else}
-    <p>No saved runs yet.</p>
+    <p>{$historyQuery ? `No saved run has "${$historyQuery}" in its title, topic or ID.` : "No saved runs yet."}</p>
   {/each}
 </div>
+{#if $historyRuns.length < $historyTotal}
+  <p class="history-more">
+    Showing the newest {$historyRuns.length} of {$historyTotal}{$historyQuery ? " matching" : ""} runs.
+    <button type="button" on:click={() => showRuns($historyRuns.length + HISTORY_STEP)}>Show older runs</button>
+  </p>
+{/if}
