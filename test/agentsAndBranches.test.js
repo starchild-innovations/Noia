@@ -103,6 +103,65 @@ describe("Agents and branches through the API", () => {
     assert.equal(await estimate(""), await estimate("&agentCount=3"));
   });
 
+  it("an agent's settings take only a model, and a refused request changes nothing", async () => {
+    const url = "/api/agents/skeptical-reviewer/config";
+    const { config } = require("../src/config");
+    const file = path.join(config.dataDir, "agents", "skeptical-reviewer", "config.json");
+    await fs.writeFile(file, JSON.stringify({ model: "gpt-4.1", webSearch: false }));
+    for (const body of [{ identity: "I", system: "S" }, { model: "gpt-5", system: "S" }, {}]) {
+      const res = await call("PUT", url, body);
+      assert.equal(res.status, 400, JSON.stringify(body));
+      assert.match(res.body.error, /^Nothing was saved: .*Send only "model"/);
+    }
+    assert.match((await call("PUT", url, { system: "S" })).body.error, /cannot change system/);
+    assert.deepEqual((await call("GET", url)).body.agent.config, { model: "gpt-4.1", webSearch: false });
+    // Settings written to the file by hand are kept when the model changes.
+    assert.equal((await call("PUT", url, { model: "" })).status, 200);
+    assert.deepEqual((await call("GET", url)).body.agent.config, { webSearch: false });
+    await fs.writeFile(file, "{}");
+  });
+
+  it("a model of the other provider is refused before anything is sent", async () => {
+    const url = "/api/agents/coordinator/config";
+    const { config } = require("../src/config");
+    const file = path.join(config.dataDir, "agents", "coordinator", "config.json");
+    const runs = async () => (await call("GET", "/api/runs")).body.total;
+    const before = await runs();
+    stub.calls.length = 0;
+    // With a base URL, the service behind it decides which models there are.
+    assert.equal((await call("PUT", url, { model: "claude-sonnet-5-6" })).status, 200);
+    delete process.env.OPENAI_BASE_URL;
+    try {
+      const refused = await call("POST", "/api/discussions", { topic: "x", rounds: 2 });
+      assert.equal(refused.status, 400);
+      assert.match(refused.body.error, /^Not started: the model set for Coordinator cannot be used\. "claude-sonnet-5-6" is an Anthropic model/);
+      assert.equal(stub.calls.length, 0);
+      assert.equal(await runs(), before);
+
+      assert.match((await call("PUT", url, { model: "claude-opus-5-6" })).body.error, /^Not saved: /);
+      assert.equal((await call("PUT", url, { model: "my-own-model" })).status, 200);
+      const byRequest = await call("POST", "/api/discussions", { topic: "x", rounds: 2, settings: { model: "claude-opus-5-6" } });
+      assert.match(byRequest.body.error, /^Not started: "claude-opus-5-6"/);
+    } finally {
+      process.env.OPENAI_BASE_URL = stub.baseUrl;
+      await fs.writeFile(file, "{}");
+    }
+  });
+
+  it("only the other provider's own model names count as wrong", () => {
+    const { wrongProviderModel } = require("../src/services/llmFactory");
+    const saved = process.env.OPENAI_BASE_URL;
+    delete process.env.OPENAI_BASE_URL;
+    try {
+      for (const ok of ["gpt-6-luna", "o3", "ft:gpt-4.1:me::1", "my-model", "", undefined]) assert.equal(wrongProviderModel(ok, "openai"), null, ok);
+      assert.ok(wrongProviderModel("claude-haiku-5-5", "openai"));
+      for (const wrong of ["gpt-6-luna", "o3-mini"]) assert.ok(wrongProviderModel(wrong, "anthropic"), wrong);
+      assert.equal(wrongProviderModel("claude-haiku-5-5", "Anthropic"), null);
+    } finally {
+      process.env.OPENAI_BASE_URL = saved;
+    }
+  });
+
   it("the settings of an agent that does not exist are a 404", async () => {
     const res = await call("GET", "/api/agents/nope/config");
     assert.equal(res.status, 404);

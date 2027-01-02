@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { api } from "../lib/api.js";
   import { formatCost } from "../lib/costs.js";
+  import { recentDays } from "../lib/utils.js";
 
   export let onClose;
 
@@ -32,7 +33,7 @@
   }
 
   $: modelEntries = data ? Object.entries(data.byModel).sort((a, b) => b[1].totalCost - a[1].totalCost) : [];
-  $: dayEntries = data ? Object.entries(data.byDay).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 30) : [];
+  $: dayEntries = data ? recentDays(data.byDay, 30) : [];
   $: maxDayCost = dayEntries.length > 0 ? Math.max(...dayEntries.map(([, d]) => d.totalCost)) : 1;
 </script>
 

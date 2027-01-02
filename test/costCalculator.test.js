@@ -139,9 +139,44 @@ describe("formatCost", () => {
 describe("estimateRunCost covers the calls after the debate", () => {
   it("includes title, memory, claim and graph calls", () => {
     const r = estimateRunCost("gpt-4.1-mini", 400, 2, 3);
-    // debate alone: 2 rounds x 3 agents x 800 + 2000 synthesis = 6800 output tokens
-    assert.ok(r.breakdown.estimatedOutputTokens > 6800 + 2000, `got ${r.breakdown.estimatedOutputTokens}`);
+    // Of 2 rounds the agents debate in one: 3 agents x 800 + 2000 for the report = 4400 output tokens.
+    assert.ok(r.breakdown.estimatedOutputTokens > 4400 + 2000, `got ${r.breakdown.estimatedOutputTokens}`);
   });
+
+  // The estimate's assumptions about reply lengths, fed to a real run: what the
+  // orchestrator then sends must be close to what the estimate said it would.
+  for (const rounds of [2, 4, 5, 8]) {
+    it(`is close to what a run of ${rounds} rounds sends`, async () => {
+      const { DiscussionOrchestrator } = require("../src/orchestrator/discussionOrchestrator");
+      const config = { identity: "i".repeat(240), system: "s".repeat(760), memory: "m".repeat(150), config: {} };
+      const tokens = (kind) => ({ title: 15, memory: 150, summary: 500, claims: 300, graph: 200, final: 2000, agent: 800 })[kind];
+      const kindOf = (s, u) => s.includes("descriptive titles") ? "title" : s.includes("memory manager") ? "memory"
+        : s.includes("summarize scientific") ? "summary" : s.includes("extract claims") ? "claims"
+          : s.includes("identify relationships") ? "graph" : u.includes("Create a final synthesis") ? "final" : "agent";
+      const llm = {
+        async generate({ systemPrompt, userPrompt }) {
+          const kind = kindOf(systemPrompt, userPrompt);
+          const text = kind === "claims"
+            ? JSON.stringify([1, 2, 3, 4].map(() => ({ text: "c".repeat(200), type: "position", confidence: "high" })))
+            : kind === "graph" ? "[]" : "w".repeat(tokens(kind) * 4);
+          const input = Math.ceil((systemPrompt.length + userPrompt.length) / 4);
+          return { text, usage: { input_tokens: input, output_tokens: tokens(kind), total_tokens: input + tokens(kind) } };
+        }
+      };
+      const store = {
+        async createRunRecord(r) { return { id: "r", roundMessages: [], ...r }; },
+        async saveRun() {}, async saveExport() {}, async appendAgentSessionEntry() {},
+        async loadAgent(agentId) { return { agentId, ...config }; },
+        async updateAgentMemory() { return true; }
+      };
+      const topic = "t".repeat(400);
+      const run = await new DiscussionOrchestrator({ store, openaiService: llm, defaultModel: "gpt-4.1" })
+        .runDiscussion({ topic, title: "", rounds, settings: {} });
+      const sent = run.metadata.tokenUsage.input_tokens;
+      const guess = estimateRunCost("gpt-4.1", topic.length, rounds, 3).breakdown.estimatedInputTokens;
+      assert.ok(Math.abs(guess - sent) < sent * 0.15, `estimated ${guess}, sent ${sent}`);
+    });
+  }
 });
 
 

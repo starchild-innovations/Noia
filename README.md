@@ -98,16 +98,17 @@ client/                            Svelte 5 frontend (20 components)
 
 - **Multi-agent debate** - Parallel agent execution across structured rounds (initial positions, cross-critique, convergence)
 - **Streaming output** - Real-time progress over Server-Sent Events (SSE)
-- **Dual LLM provider** - OpenAI + Anthropic with per-agent model overrides
-- **Web research** - background research from Tavily (when `TAVILY_API_KEY` is set) and optional agent web search through your provider. The pages they bring in are saved with the run and listed in its exports.
+- **Dual LLM provider** - OpenAI or Anthropic, with per-agent model overrides. An agent set to the other provider's model (a `claude-` model while Noia uses OpenAI, or a `gpt-` one with Anthropic) is refused before a discussion starts. This is not checked when you set `OPENAI_BASE_URL` or `ANTHROPIC_BASE_URL` for that provider.
+- **Web research** - background research from Tavily (when `TAVILY_API_KEY` is set) and optional agent web search through your provider. The pages they bring in are saved with the run and listed in its exports. If Tavily fails, the discussion goes on without background research and the page says why.
 - **Document ingestion** - PDF and text file upload, arXiv paper import (through the API; there is no screen for it yet). A run uses the documents listed in its `settings.documentIds`: the five passages of each that are most related to the topic (a passage is at most 1,000 characters; with ten documents or more, each gets an equal share of 48,000), or, for one imported without an OpenAI key, its beginning (8,000 characters shared between a run's documents).
-- **Agent memory** - Each run adds a few lines to what an agent already remembers. With an OpenAI key, an agent is given the five passages most related to the topic; without one, or while an edit is still being indexed, it gets its whole memory. When a memory grows past 30 sections, the older ones are summarized, after a snapshot is saved.
+- **Custom agents** - An agent you create joins every later discussion, in every round before the final report, and its replies are billed like the others'. Delete it under Agent Memory on the page to stop that.
+- **Agent memory** - Each run adds a few lines to what an agent already remembers. Deleting the run leaves those lines in the memory, where later runs can use them; edit the memory to remove them. With an OpenAI key, an agent is given the five passages most related to the topic; without one, or while an edit is still being indexed, it gets its whole memory. When a memory grows past 30 sections, the older ones are summarized, after a snapshot is saved.
 - **Interactive mode** - Pause between rounds for user guidance. What you write goes to the agents in the next round, or to the coordinator when the next round is the final report, and is saved with that round and shown in the exports.
 - **Run management** - Branch from any round but the last, compare runs side-by-side, search all saved runs by title, topic or ID
 - **Evaluation** - Claim extraction, argument graph visualization, consensus metrics. A score that could not be worked out reads "not measured", with the reason when a model call failed or was cut off. The scores use at most 50 claims; when a discussion has more, they are taken evenly from all rounds and the page says how many were used.
 - **Export** - Markdown and HTML report export
-- **Cost tracking** - Token counting and cost estimates for the model calls in a run that return text (debate, summaries, title, memory updates and evaluation), for the OpenAI and Anthropic models it supports. A call that fails or comes back with no text is not counted, though the provider may bill it. An evaluation re-run through `POST /api/runs/:runId/evaluate` is added to the run's tokens too. An agent or coordinator with its own model setting is costed at that model's price; a model with no price on record is named in the cost line as not priced (for example "~$0.22 + gpt-5 tokens not priced") rather than counted at $0. Provider web-search fees, OpenAI embedding calls (memory recall and document search) and occasional automatic memory pruning are not included. Prompt-cache prices and OpenAI's higher rate for prompts over 272,000 tokens are not applied. The estimate shown before a run does not count a model's thinking, which is billed as output.
-- **Usage dashboard** - Aggregated token/cost analytics by model, day, and run
+- **Cost tracking** - Token counting and cost estimates for the model calls in a run that return text (debate, summaries, title, memory updates and evaluation), for the OpenAI and Anthropic models it supports. A call that fails or comes back with no text is not counted, though the provider may bill it. An evaluation re-run through `POST /api/runs/:runId/evaluate` is added to the run's tokens too. An agent or coordinator with its own model setting is costed at that model's price; a model with no price on record is named in the cost line as not priced (for example "~$0.22 + gpt-5 tokens not priced") rather than counted at $0. Provider web-search fees, OpenAI embedding calls (memory recall and document search) and occasional automatic memory pruning are not included. Prompt-cache prices and OpenAI's higher rate for prompts over 272,000 tokens are not applied. The estimate shown before a run is a rough guess: it assumes replies of about 800 tokens and short agent memories, and prices every call at the run's own model. It does not count a model's thinking (billed as output), web research, imported documents or your guidance, so a run with those costs more.
+- **Usage dashboard** - Aggregated token/cost analytics by model, day (the last 30 days, in UTC), and run
 - **Medical safety** - Automatic keyword detection and disclaimer injection
 - **Templates** - Save, reuse, and share discussion configurations with other users
 - **Annotations** - Add notes to any agent response
@@ -128,6 +129,8 @@ Default is 4 rounds (configurable 2-8):
 - Round 2: Cross-critique
 - Rounds 3..N-1: Convergence
 - Round N: Final synthesis by coordinator
+
+From round 4 on, the agents get a summary of the older rounds and only the round just before in full. Each summary is one more model call, so runs of 2 to 4 rounds have none.
 
 With custom stages, give one per round. The last must be named `final-synthesis`, because the final report is written there; other names are refused.
 
@@ -156,7 +159,7 @@ With custom stages, give one per round. The last must be named `final-synthesis`
 | POST | `/api/discussions/:runId/input` | Provide input during pause |
 | GET | `/api/runs` | List runs, newest first: `page`, `limit` (50, at most 200), and `q` to search the title, topic and ID of all of them |
 | GET | `/api/runs/:runId` | Load run with cost |
-| DELETE | `/api/runs/:runId` | Delete run |
+| DELETE | `/api/runs/:runId` | Delete a run with its notes, export and session logs. What it added to the agents' memory stays. |
 | GET | `/api/runs/compare?a=X&b=Y` | Compare two runs |
 | POST | `/api/runs/:runId/branch` | Branch from a round before the last. The branch keeps the run's custom stages (runs made before stages were saved with them continue with the default ones). |
 | GET | `/api/runs/:runId/export/md` | Export Markdown |
@@ -172,7 +175,7 @@ With custom stages, give one per round. The last must be named `final-synthesis`
 | GET | `/api/agents/:id/insights` | Memory statistics (size, sections, topic keywords, last update, session count) |
 | POST | `/api/agents/:id/reindex-memory` | Rebuild the memory-recall index (needs an OpenAI key; admin with `REQUIRE_AUTH=true`) |
 | POST | `/api/agents` | Create custom agent. A name that gives the ID of an existing agent answers 409. |
-| GET/PUT | `/api/agents/:id/config` | Agent files and model override |
+| GET/PUT | `/api/agents/:id/config` | GET returns the agent's identity, system prompt, memory and settings. PUT saves only the model: `{"model": "..."}`, empty text to clear it. Any other field, or no `model`, is refused (400) and changes nothing. |
 | DELETE | `/api/agents/:id` | Delete a custom agent with its memory, session logs and snapshots (the four built-in agents cannot be deleted) |
 | GET/POST/DELETE | `/api/templates` | Template CRUD (ownership-scoped) |
 | PUT | `/api/templates/:id/share` | Toggle template sharing. It matters only with `REQUIRE_AUTH=true`; without it, everyone who can open Noia sees every template. |

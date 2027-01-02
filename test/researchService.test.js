@@ -24,6 +24,26 @@ describe("ResearchService", () => {
     assert.deepEqual(results, []);
   });
 
+  it("search gives the reason when Tavily fails, and none when it found nothing", async () => {
+    const svc = new ResearchService({ provider: "tavily", apiKey: "k" });
+    const realFetch = globalThis.fetch;
+    const reasonFor = async (answer) => {
+      const reasons = [];
+      globalThis.fetch = answer;
+      try {
+        assert.deepEqual(await svc.search("q", (r) => reasons.push(r)), []);
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+      return reasons;
+    };
+    assert.deepEqual(await reasonFor(async () => new Response("no", { status: 401 })), ["Tavily refused the API key (status 401)"]);
+    assert.deepEqual(await reasonFor(async () => new Response("no", { status: 500 })), ["Tavily answered with an error (status 500)"]);
+    assert.deepEqual(await reasonFor(async () => { throw new TypeError("fetch failed"); }), ["Tavily could not be reached"]);
+    assert.deepEqual(await reasonFor(async () => { throw new DOMException("stop", "AbortError"); }), ["Tavily did not answer within 15 seconds"]);
+    assert.deepEqual(await reasonFor(async () => Response.json({ results: [] })), []);
+  });
+
   it("formatAsContext returns empty string for no results", () => {
     const svc = new ResearchService({});
     assert.equal(svc.formatAsContext([]), "");

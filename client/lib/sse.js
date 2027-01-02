@@ -9,7 +9,7 @@ import { addUsage, usageTotals } from "./costs.js";
 import { loadHistory } from "./history.js";
 import { addToast } from "./toastManager.js";
 import { forgetMyRun, mergeFinishedRounds } from "./runSession.js";
-import { evaluationDoneMessage } from "./utils.js";
+import { evaluationDoneMessage, researchFailedMessage } from "./utils.js";
 
 let eventSource = null;
 
@@ -36,6 +36,7 @@ export function connectSSE(runId) {
   source.addEventListener("research-complete", (e) => {
     try {
       const data = JSON.parse(e.data);
+      if (data.error) addToast(researchFailedMessage(data.error), "warning");
       if (data.sourceCount > 0) addToast(`Found ${data.sourceCount} research sources.`);
       if (data.sources && data.sources.length > 0) sseResearchSources.set(data.sources);
     } catch { /* ignore */ }

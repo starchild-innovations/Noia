@@ -1,7 +1,7 @@
 <script>
   import { currentRun, activeRunId, sseRounds, sseFinalReport, liveTokens, liveModelUsage, liveTitle, currentModel, sseResearchSources } from "../stores.js";
   import { clientRunCost, clientUnpricedModels, runCostLabel } from "../lib/costs.js";
-  import { describeCutOffs } from "../lib/utils.js";
+  import { describeCutOffs, researchFailedMessage } from "../lib/utils.js";
   import { api } from "../lib/api.js";
   import { addToast } from "../lib/toastManager.js";
   import RoundCard from "./RoundCard.svelte";
@@ -64,6 +64,9 @@
     </span>
     {#if run.metadata?.status === "failed"}
       <div class="run-error" role="alert">This run failed: {run.metadata.error || "no reason was recorded."}</div>
+    {/if}
+    {#if run.metadata?.researchError}
+      <div class="run-cut-off" role="status">{researchFailedMessage(run.metadata.researchError)}</div>
     {/if}
     {#if cutOffs.length > 0}
       <div class="run-cut-off" role="status">This run is not complete. {describeCutOffs(cutOffs)}</div>

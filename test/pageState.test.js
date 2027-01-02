@@ -66,6 +66,21 @@ describe("Reattaching after a reload (built page)", () => {
     assert.deepEqual(mergeFinishedRounds(undefined, live).map((r) => r.round), [2, 3]);
   });
 
+  it("the usage page's last 30 days are calendar days", async () => {
+    const { recentDays } = await import("../client/lib/utils.js");
+    const byDay = { "2025-12-31": 1, "2026-12-03": 2, "2026-12-04": 3, "2027-01-02": 4 };
+    const days = recentDays(byDay, 30, new Date("2027-01-02T14:00:00Z")).map(([day]) => day);
+    assert.deepEqual(days, ["2027-01-02", "2026-12-04"]);
+    assert.match(read("client/components/UsageDashboard.svelte"), /recentDays\(data\.byDay, 30\)/);
+  });
+
+  it("the page says when the background research failed", async () => {
+    const { researchFailedMessage } = await import("../client/lib/utils.js");
+    assert.equal(researchFailedMessage("Tavily could not be reached"), "This discussion has no background research from the web: Tavily could not be reached.");
+    assert.match(read("client/lib/sse.js"), /if \(data\.error\) addToast\(researchFailedMessage\(data\.error\)/);
+    assert.match(read("client/components/DiscussionRun.svelte"), /researchFailedMessage\(run\.metadata\.researchError\)/);
+  });
+
   it("App.svelte uses those helpers and fills the view from the saved run", () => {
     const app = read("client/App.svelte");
     assert.match(app, /runToReattach\(active\.activeRunIds\)/);

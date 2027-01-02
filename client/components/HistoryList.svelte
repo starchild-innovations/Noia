@@ -39,7 +39,7 @@
 
   async function deleteRun(runId) {
     const run = $historyRuns.find((r) => r.id === runId);
-    if (!confirm(`Delete "${run?.title || run?.topic || runId}"?`)) return;
+    if (!confirm(`Delete "${run?.title || run?.topic || runId}"?\n\nWhat this discussion added to the agents' memory stays, and later discussions can use it. You can edit it under Agent Memory.`)) return;
     try {
       await api.deleteRun(runId);
       addToast("Run deleted.");

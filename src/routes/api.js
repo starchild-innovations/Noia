@@ -3,7 +3,7 @@ const { randomUUID, createHash } = require("crypto");
 const { config } = require("../config");
 const { createStore } = require("../storage/index");
 const { ensureAgentsInStore } = require("../storage/bootstrap");
-const { createLLMService, createLLMServiceForProvider } = require("../services/llmFactory");
+const { createLLMService, createLLMServiceForProvider, wrongProviderModel } =require("../services/llmFactory");
 const { validateDiscussionRequest, textField, endsWithReport, FINAL_STAGE } = require("../services/outputValidator");
 const { AppError } = require("../utils/errors");
 const { DiscussionOrchestrator, accumulateUsage, countOtherModelUsage } = require("../orchestrator/discussionOrchestrator");
@@ -332,11 +332,34 @@ async function assertDocumentsUsable(settings, req) {
   }
 }
 
+// The provider an agent's calls go to. The coordinator's always go to the run's own.
+function providerOf(agentId, agentConfig) {
+  return (agentId !== "coordinator" && agentConfig && agentConfig.provider) || config.llmProvider;
+}
+
+// The coordinator writes last: with a model its provider does not have, the whole
+// debate would be paid for and then fail. Checked before anything is saved or sent.
+async function assertModelsUsable(settings) {
+  const runModel = (settings && settings.model) || DEFAULT_MODEL;
+  const wrongRun = wrongProviderModel(runModel, config.llmProvider);
+  if (wrongRun) {
+    throw new AppError(`Not started: ${wrongRun}. Change the model, or LLM_PROVIDER in .env.`, 400);
+  }
+  for (const agentId of [...getScientistAgentIds(), "coordinator"]) {
+    const agentConfig = await store.loadAgentConfig(agentId);
+    const wrong = agentConfig && agentConfig.model && wrongProviderModel(agentConfig.model, providerOf(agentId, agentConfig));
+    if (wrong) {
+      throw new AppError(`Not started: the model set for ${getAgent(agentId).name} cannot be used. ${wrong}. Change it, or clear it to use the default.`, 400);
+    }
+  }
+}
+
 router.post("/discussions", async (req, res, next) => {
   try {
     const valid = validateDiscussionRequest(req.body || {});
     const settings = req.body && req.body.settings ? req.body.settings : {};
     await assertDocumentsUsable(settings, req);
+    await assertModelsUsable(settings);
 
     const run = await store.createRunRecord({
       topic: valid.topic,
@@ -675,6 +698,8 @@ router.post("/agents", requireAdminIfAuth, async (req, res, next) => {
     }
     const purpose = textField(req.body.purpose, "Purpose");
     const model = textField(req.body.model, "Model");
+    const wrong = wrongProviderModel(model, config.llmProvider);
+    if (wrong) throw new AppError(`Not created: ${wrong}.`, 400);
 
     const builtInIds = DEFAULT_AGENTS.map((a) => a.id);
     if (builtInIds.includes(agentId)) throw new AppError("Cannot overwrite built-in agents.", 400);
@@ -734,9 +759,19 @@ router.put("/agents/:agentId/config", requireAdminIfAuth, async (req, res, next)
     validatePathParam(req.params.agentId);
     const agentId = req.params.agentId;
     await assertAgentExists(agentId);
-    // Empty or missing clears the override; anything that is not text is refused.
-    const model = textField(req.body.model, "Model");
-    const agentConfig = model ? { model } : {};
+    // Only the model is saved here. Anything else is refused, not dropped in silence.
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const others = Object.keys(body).filter((key) => key !== "model");
+    if (others.length > 0 || body.model === undefined) {
+      const problem = others.length > 0 ? `this request cannot change ${others.join(", ")}` : "the request names no model";
+      throw new AppError(`Nothing was saved: ${problem}. Send only "model" (empty text clears it). An agent's identity and system prompt are set when it is created.`, 400);
+    }
+    // Empty clears the override; anything that is not text is refused.
+    const model = textField(body.model, "Model");
+    const { model: _previous, ...kept } = (await store.loadAgentConfig(agentId)) || {};
+    const wrong = wrongProviderModel(model, providerOf(agentId, kept));
+    if (wrong) throw new AppError(`Not saved: ${wrong}.`, 400);
+    const agentConfig = model ? { ...kept, model } : kept;
     await store.saveAgentConfig(agentId, agentConfig);
     res.json({ ok: true, config: agentConfig });
   } catch (error) {
@@ -827,6 +862,7 @@ router.post("/runs/:runId/branch", async (req, res, next) => {
     // Checked before anything is saved: a refused branch leaves no run behind.
     const branchSettings = req.body.settings || sourceRun.settings || {};
     await assertDocumentsUsable(branchSettings, req);
+    await assertModelsUsable(branchSettings);
 
     const newRun = await store.cloneRunUpToRound(req.params.runId, afterRound);
     // Stages saved by v0.1.24 or earlier may end without the report stage: the branch gets it.

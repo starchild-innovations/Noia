@@ -71,6 +71,29 @@
       addToast(error.message || "Config update failed.", "error");
     }
   }
+
+  const BUILT_IN = ["research-synthesizer", "skeptical-reviewer", "innovation-strategist", "coordinator"];
+
+  async function deleteAgent() {
+    const agent = selectedAgent;
+    if (!agent) return;
+    try {
+      // An agent in use would be missing from the rest of that discussion.
+      const { activeRunIds } = await api.getActiveRuns();
+      if (activeRunIds.length > 0) {
+        addToast("A discussion is running. Delete the agent when it has ended.", "error");
+        return;
+      }
+      if (!confirm(`Delete the agent "${agent.name}" with its memory and snapshots? This cannot be undone. Discussions it took part in keep its replies.`)) return;
+      await api.deleteAgent(agent.id);
+      const data = await api.getAgents();
+      $agents = data.agents || [];
+      $selectedAgentId = $agents[0]?.id || "";
+      addToast(`${agent.name} deleted.`);
+    } catch (error) {
+      addToast(error.message || "The agent could not be deleted.", "error");
+    }
+  }
 </script>
 
 <h2>Agent Memory</h2>
@@ -90,6 +113,9 @@
 <label for="agentModelOverride">Model Override (blank = default)</label>
 <input id="agentModelOverride" type="text" bind:value={modelOverride} placeholder="e.g., gpt-6-luna" />
 <button class="btn-primary" on:click={saveConfig}>Save Model</button>
+{#if selectedAgent && !BUILT_IN.includes(selectedAgent.id)}
+  <button type="button" on:click={deleteAgent}>Delete {selectedAgent.name}</button>
+{/if}
 
 <hr />
 

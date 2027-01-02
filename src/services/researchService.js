@@ -11,7 +11,9 @@ class ResearchService {
     return this.provider !== "none" && Boolean(this.apiKey);
   }
 
-  async search(query) {
+  // A failed search gives no results, like one that found nothing; `onFailure` is
+  // then called with the reason, so that the two are not taken for each other.
+  async search(query, onFailure = () => {}) {
     if (!this.isAvailable()) return [];
 
     try {
@@ -24,6 +26,7 @@ class ResearchService {
         provider: this.provider,
         message: error.message
       });
+      onFailure(error.reason || "Tavily could not be reached");
       return [];
     }
   }
@@ -49,8 +52,11 @@ class ResearchService {
       clearTimeout(timer);
 
       if (!response.ok) {
-        logger.warn("Tavily search returned non-OK status", { status: response.status });
-        return [];
+        const err = new Error(`Tavily search returned status ${response.status}`);
+        err.reason = response.status === 401 || response.status === 403
+          ? `Tavily refused the API key (status ${response.status})`
+          : `Tavily answered with an error (status ${response.status})`;
+        throw err;
       }
 
       const data = await response.json();
@@ -61,6 +67,7 @@ class ResearchService {
       }));
     } catch (error) {
       clearTimeout(timer);
+      if (error.name === "AbortError") error.reason = "Tavily did not answer within 15 seconds";
       throw error;
     }
   }

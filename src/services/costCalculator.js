@@ -162,27 +162,39 @@ function estimateRunCost(model, topicLength, rounds, agentCount) {
   const charsPerToken = 4;
   const baseTopicTokens = Math.ceil(topicLength / charsPerToken);
   const systemPromptTokens = 500;
-  const peerContextGrowth = 300;
+  const outputPerAgent = 800;
+  const summaryTokens = 500;
+  // The agents debate in every round but the last, which is the final report.
+  const debateRounds = rounds - 1;
 
   let totalInput = 0;
   let totalOutput = 0;
-  const outputPerAgent = 800;
 
-  for (let r = 1; r <= rounds; r++) {
-    const contextForRound = baseTopicTokens + systemPromptTokens + peerContextGrowth * (r - 1);
-    totalInput += contextForRound * agentCount;
+  // What each agent is sent of the others' replies, as in the orchestrator
+  // (collectPeerMessages): the newest six replies, or, once there is a summary of
+  // the earlier rounds, that summary and the round just before in full.
+  for (let r = 1; r <= debateRounds; r++) {
+    const summarized = r >= 4;
+    const peers = (agentCount - 1) * (summarized ? 1 : r - 1);
+    const peerTokens = summarized ? summaryTokens + peers * outputPerAgent : Math.min(6, peers) * outputPerAgent;
+    totalInput += (baseTopicTokens + systemPromptTokens + peerTokens) * agentCount;
     totalOutput += outputPerAgent * agentCount;
+    if (summarized) {
+      // That summary was one call over every reply up to two rounds before.
+      totalInput += 100 + (r - 2) * agentCount * outputPerAgent;
+      totalOutput += summaryTokens;
+    }
   }
 
-  // Final synthesis round
-  const debateOutput = totalOutput;
+  // The final report reads the whole debate.
+  const debateOutput = debateRounds * agentCount * outputPerAgent;
   totalInput += baseTopicTokens + debateOutput + systemPromptTokens;
   totalOutput += 2000;
 
   // After the debate: title, one memory update per agent, claim extraction
-  // per message, and the argument graph.
-  const messages = rounds * agentCount;
-  totalInput += 200 + agentCount * (rounds * outputPerAgent + 300) + messages * (outputPerAgent + 150) + 3000;
+  // per message, and the argument graph (one call over 50 claims at most).
+  const messages = debateRounds * agentCount;
+  totalInput += 200 + agentCount * (debateRounds * outputPerAgent + 300) + messages * (outputPerAgent + 150) + 100 + Math.min(50, messages * 4) * 60;
   totalOutput += 60 + agentCount * 150 + messages * 300 + 800;
 
   const inputCost = (totalInput / 1_000_000) * pricing.input;

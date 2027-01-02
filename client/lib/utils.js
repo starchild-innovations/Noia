@@ -55,6 +55,20 @@ export function evaluationDoneMessage(metrics) {
     : "Discussion evaluation complete.";
 }
 
+// The Tavily search before a run failed: the run goes on without its results.
+export function researchFailedMessage(reason) {
+  return `This discussion has no background research from the web: ${reason}.`;
+}
+
+// The days with runs among the last `days` calendar days, today included, newest
+// first. The server groups runs by UTC date ("2027-01-02"), so the days are UTC too.
+export function recentDays(byDay, days = 30, now = new Date()) {
+  const first = new Date(now.getTime() - (days - 1) * 86_400_000).toISOString().slice(0, 10);
+  return Object.entries(byDay || {})
+    .filter(([day]) => day >= first)
+    .sort((a, b) => b[0].localeCompare(a[0]));
+}
+
 // What the Share button did. `openBecause` is set when the template is listed for
 // everyone whether it is shared or not, so that nobody takes it for hidden.
 export function shareMessage({ shared, openBecause }) {

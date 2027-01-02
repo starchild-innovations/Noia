@@ -33,6 +33,7 @@ export const api = {
   saveAgentConfig: (id, model) => fetchJson(`/api/agents/${encodeURIComponent(id)}/config`, { method: "PUT", body: JSON.stringify({ model }) }),
   getAgentInsights: (id) => fetchJson(`/api/agents/${encodeURIComponent(id)}/insights`),
   createAgent: (body) => fetchJson("/api/agents", { method: "POST", body: JSON.stringify(body) }),
+  deleteAgent: (id) => fetchJson(`/api/agents/${encodeURIComponent(id)}`, { method: "DELETE" }),
   getSnapshots: (id) => fetchJson(`/api/agents/${encodeURIComponent(id)}/snapshots`),
   createSnapshot: (id, label) => fetchJson(`/api/agents/${encodeURIComponent(id)}/snapshot`, { method: "POST", body: JSON.stringify({ label }) }),
   restoreSnapshot: (id, snapId) => fetchJson(`/api/agents/${encodeURIComponent(id)}/restore/${encodeURIComponent(snapId)}`, { method: "POST" }),

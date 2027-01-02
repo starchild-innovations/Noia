@@ -227,6 +227,56 @@ describe("DiscussionOrchestrator", () => {
     assert.deepEqual(seen.slice(0, 2), [12, [10, 3]]);
   });
 
+  describe("summaries of earlier rounds", () => {
+    async function runOf(rounds, stages = null) {
+      const llm = new MockLLMService();
+      const generate = llm.generate.bind(llm);
+      llm.generate = async (args) => args.systemPrompt.includes("summarize scientific discussion")
+        ? (llm.calls.push(args), { text: `SUMMARY ${llm.calls.length}`, usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } })
+        : generate(args);
+      const emitter = new EventEmitter();
+      let told = 0;
+      emitter.on("compression-complete", () => { told += 1; });
+      await new DiscussionOrchestrator({ store: new MockStore(), openaiService: llm, defaultModel: "test-model" })
+        .runDiscussion({ topic: "t", title: "T", rounds, stages, settings: { autoMemory: false }, emitter });
+      const made = llm.calls.flatMap((c, i) => (c.systemPrompt.includes("summarize scientific discussion") ? [`SUMMARY ${i + 1}`] : []));
+      const unused = made.filter((text) => !llm.calls.some((c) => new RegExp(`Summary of prior discussion rounds:\\s+${text}\\b`).test(c.userPrompt)));
+      return { made: made.length, unused, told };
+    }
+
+    it("are made only when a later round reads them", async () => {
+      for (const [rounds, expected] of [[3, 0], [4, 0], [5, 1], [8, 4]]) {
+        assert.deepEqual(await runOf(rounds), { made: expected, unused: [], told: expected }, `${rounds} rounds`);
+      }
+    });
+
+    it("also with custom stages", async () => {
+      const stages = ["a", "b", "c", "d", "final-synthesis"].map((name) => ({ name, instruction: "" }));
+      assert.deepEqual(await runOf(5, stages), { made: 1, unused: [], told: 1 });
+    });
+  });
+
+  it("says when the background research failed, and goes on without it", async () => {
+    const { ResearchService } = require("../src/services/researchService");
+    const research = new ResearchService({ provider: "tavily", apiKey: "k" });
+    research.tavilySearch = async () => { throw Object.assign(new Error("x"), { reason: "Tavily refused the API key (status 401)" }); };
+    const emitter = new EventEmitter();
+    let told;
+    emitter.on("research-complete", (e) => { told = e; });
+    const run = await new DiscussionOrchestrator({
+      store: new MockStore(), openaiService: new MockLLMService(), defaultModel: "test-model", researchService: research
+    }).runDiscussion({ topic: "t", title: "T", rounds: 2, settings: { autoMemory: false }, emitter });
+    assert.equal(run.metadata.status, "completed");
+    assert.equal(run.metadata.researchError, "Tavily refused the API key (status 401)");
+    assert.equal(told.error, run.metadata.researchError);
+
+    research.tavilySearch = async () => []; // found nothing: not a failure
+    const fine = await new DiscussionOrchestrator({
+      store: new MockStore(), openaiService: new MockLLMService(), defaultModel: "test-model", researchService: research
+    }).runDiscussion({ topic: "t", title: "T", rounds: 2, settings: { autoMemory: false } });
+    assert.equal(fine.metadata.researchError, undefined);
+  });
+
   it("accumulates token usage", async () => {
     const store = new MockStore();
     const llmService = new MockLLMService();

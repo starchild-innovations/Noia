@@ -396,6 +396,7 @@ function connectSSE(runId) {
   source.addEventListener("research-complete", (e) => {
     try {
       const data = JSON.parse(e.data);
+      if (data.error) showToast(`This discussion has no background research from the web: ${data.error}.`, "error");
       if (data.sourceCount > 0) {
         showToast(`Found ${data.sourceCount} research sources.`);
       }
@@ -1112,7 +1113,7 @@ function renderHistory(runs) {
     deleteBtn.textContent = "Delete";
     deleteBtn.addEventListener("click", async (e) => {
       e.stopPropagation();
-      if (!confirm(`Delete "${run.title || run.topic}"?`)) return;
+      if (!confirm(`Delete "${run.title || run.topic}"?\n\nWhat this discussion added to the agents' memory stays, and later discussions can use it. You can edit it under Agent Memory.`)) return;
       try {
         await fetchJson(`/api/runs/${encodeURIComponent(run.id)}`, { method: "DELETE" });
         showToast("Run deleted.");

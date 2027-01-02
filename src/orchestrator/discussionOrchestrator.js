@@ -133,7 +133,10 @@ class DiscussionOrchestrator {
       let researchContext = "";
       if (this.researchService && this.researchService.isAvailable()) {
         if (emitter) emitter.emit("research-start", { topic });
-        const results = await this.researchService.search(topic);
+        // Said on the page: the run goes on, but without the research it was set up to have.
+        let researchError = null;
+        const results = await this.researchService.search(topic, (reason) => { researchError = reason; });
+        if (researchError) run.metadata.researchError = researchError;
         researchContext = this.researchService.formatAsContext(results);
         run._researchContext = researchContext;
         if (results.length > 0) {
@@ -142,7 +145,7 @@ class DiscussionOrchestrator {
           run._researchSources = mergeSources(
             cleanSources(results.map((r) => ({ title: r.title, url: r.url, snippet: r.snippet }))), cited);
         }
-        if (emitter) emitter.emit("research-complete", { sourceCount: results.length, sources: run._researchSources || [] });
+        if (emitter) emitter.emit("research-complete", { sourceCount: results.length, sources: run._researchSources || [], error: researchError });
       }
 
       // Inject document context if documentIds provided
@@ -489,7 +492,7 @@ class DiscussionOrchestrator {
         if (emitter) emitter.emit("round-complete", { round });
 
         // Context compression: summarize prior rounds to reduce prompt size
-        if (compressionEnabled && round >= 2) {
+        if (compressionEnabled && round >= 2 && summaryWillBeUsed(round, rounds, stages)) {
           try {
             if (emitter) emitter.emit("compression-start", { round });
             const summaryText = await this.generateRoundSummary(run, round, effectiveSettings, llm);
@@ -768,7 +771,15 @@ function resolveStage(round, totalRounds, customStages) {
   return "convergence";
 }
 
-function buildCoordinatorPrompt({ topic, round, rounds, stage, customInstruction }) {
+// A debate round gets the round just before it in full and a summary of the ones
+// before that (collectPeerMessages), and the final report gets the whole
+// transcript. So a summary made after `round` is read two rounds later, if the
+// agents still debate then; otherwise it would be paid for and never used.
+function summaryWillBeUsed(round, rounds, stages) {
+  return round + 2 <= rounds && resolveStage(round + 2, rounds, stages) !== "final-synthesis";
+}
+
+function buildCoordinatorPrompt({topic, round, rounds, stage, customInstruction }) {
   const base = `Topic: ${topic}. Round ${round} of ${rounds}.`;
 
   if (customInstruction) {

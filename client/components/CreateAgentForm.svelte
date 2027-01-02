@@ -33,6 +33,7 @@
 </script>
 
 <h2>Create Agent</h2>
+<p class="stages-hint">A new agent joins every discussion from then on, in every round before the final report. Its replies are billed like the others'. To stop that, delete it under Agent Memory.</p>
 <form on:submit|preventDefault={onSubmit} aria-label="Create custom agent">
   <label for="newAgentName">Agent Name</label>
   <input id="newAgentName" type="text" bind:value={name} placeholder="e.g., Ethics Reviewer" required />
