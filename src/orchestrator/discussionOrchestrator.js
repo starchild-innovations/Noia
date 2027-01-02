@@ -779,7 +779,7 @@ function summaryWillBeUsed(round, rounds, stages) {
   return round + 2 <= rounds && resolveStage(round + 2, rounds, stages) !== "final-synthesis";
 }
 
-function buildCoordinatorPrompt({topic, round, rounds, stage, customInstruction }) {
+function buildCoordinatorPrompt({ topic,round, rounds, stage, customInstruction }) {
   const base = `Topic: ${topic}. Round ${round} of ${rounds}.`;
 
   if (customInstruction) {
